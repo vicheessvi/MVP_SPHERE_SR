@@ -16,6 +16,18 @@ HUAWEI_BOX610 = {"category": "vcs", "manufacturer": "Huawei", "model": "Box 610"
 
 
 class PollingTests(unittest.TestCase):
+    def test_report_keeps_prerequisite_cause_and_json_subresult(self) -> None:
+        target={**HUAWEI_TE20,"ip":"192.0.2.20"}
+        action="set_te20_auto_answer_manual"
+        settings={"allowed_ips":{"192.0.2.20"},"management_tasks":[action],"collect_json":False,"strict_actions":True,"ping":lambda *_:{"ok":True},
+                  "credentials":[{"username":"synthetic","password":"synthetic-only"}],
+                  "adapters":{"huawei_te20_web_cgi_v1":lambda *_:{"ok":False,"failedStage":"authorization","safeError":"authorization_failed"}}}
+        result=probe_device(target,settings)
+        self.assertFalse(result["ok"]);self.assertEqual(result["failedStage"],"authorization");self.assertEqual(result["safeError"],"authorization_failed")
+        result=probe_device(target,{**settings,"collect_json":True,"collect_logs":True,"management_tasks":[],
+            "adapters":{"huawei_te20_web_cgi_v1":lambda *_:{"ok":True,"logCollection":{"status":"failed","safeError":"log_download_failed"}}}})
+        self.assertFalse(result["ok"]);self.assertEqual(result["jsonCollection"]["status"],"collected");self.assertEqual(result["failedStage"],"log_collection")
+
     def test_310_family_log_collection_reaches_exact_transport(self) -> None:
         for model in ("Bar 310", "Box 310", "Box 610"):
             with self.subTest(model=model):

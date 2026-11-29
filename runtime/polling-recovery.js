@@ -4,6 +4,7 @@
   const KIND = "mvp-sphere-polling-recovery";
   const VERSION = 1;
   const FILE = "polling-recovery.json";
+  const REPORT = global.MVP_POLLING_REPORT || (typeof module === "object" && module.exports ? require("./polling-report") : null);
   const SECRET_KEY = /^(password|pass|username|login|credential|credentials|authorization|cookie|token|secret)$/i;
 
   function rejectSecrets(value) {
@@ -30,11 +31,13 @@
     if (value.outcomes === undefined) return;
     if (!Array.isArray(value.outcomes) || value.outcomes.length > count) throw new Error("recovery_manifest_invalid");
     rejectSecrets(value.outcomes);
-    const seen = new Set(), tasks = new Set(value.plan.managementTasks || []);
+    const seen = new Set(), tasks = new Set(value.plan.managementTasks || []),readSuccess=new Set(value.successfulReadIndices||[]);
     const code = text => text === null || (typeof text === "string" && /^[a-z0-9_]{1,80}$/.test(text));
     for (const outcome of value.outcomes) {
-      if (!outcome || Object.keys(outcome).some(key => !["index", "ok", "notRequested", "managementActions", "logStatus", "safeError"].includes(key)) || !Number.isInteger(outcome.index) || outcome.index < 0 || outcome.index >= count || seen.has(outcome.index) || typeof outcome.ok !== "boolean" || !code(outcome.logStatus) || !code(outcome.safeError) || !Array.isArray(outcome.managementActions) || outcome.managementActions.length > tasks.size) throw new Error("recovery_manifest_invalid");
+      if (!outcome || Object.keys(outcome).some(key => !["index", "ok", "notRequested", "managementActions", "logStatus", "safeError", "diagnostics"].includes(key)) || !Number.isInteger(outcome.index) || outcome.index < 0 || outcome.index >= count || seen.has(outcome.index) || readSuccess.has(outcome.index) || typeof outcome.ok !== "boolean" || !code(outcome.logStatus) || !code(outcome.safeError) || !Array.isArray(outcome.managementActions) || outcome.managementActions.length > tasks.size) throw new Error("recovery_manifest_invalid");
+      if (outcome.diagnostics !== undefined && !REPORT?.validDiagnostic(outcome.diagnostics)) throw new Error("recovery_manifest_invalid");
       const allowed = value.plan.schemaVersion === 5 ? new Set(value.plan.devices[outcome.index].managementTasks) : tasks;
+      if(outcome.diagnostics?.actions.some(action=>!allowed.has(action.id)))throw new Error("recovery_manifest_invalid");
       if (outcome.notRequested !== undefined && typeof outcome.notRequested !== "boolean") throw new Error("recovery_manifest_invalid");
       if (outcome.notRequested === true && (value.plan.schemaVersion !== 5 || allowed.size || value.plan.collectJson || value.plan.collectLogs || !outcome.ok || outcome.managementActions.length || outcome.logStatus !== null)) throw new Error("recovery_manifest_invalid");
       seen.add(outcome.index);
@@ -74,11 +77,15 @@
     const count = value.plan.devices.length;
     if (value.savedIndices.some((index) => !Number.isInteger(index) || index < 0 || index >= count) || new Set(value.savedIndices).size !== value.savedIndices.length || value.saveFailures.some((event) => !event || !Number.isInteger(event.index) || event.index < 0 || event.index >= count || event.code !== "result_save_failed")) throw new Error("recovery_manifest_invalid");
     if (value.jobId !== undefined && !/^[A-Za-z0-9_-]{8,128}$/.test(String(value.jobId))) throw new Error("recovery_manifest_invalid");
+    if (value.executionError !== undefined && value.executionError !== null && !Object.prototype.hasOwnProperty.call(REPORT?.REASONS||{},value.executionError)) throw new Error("recovery_manifest_invalid");
     if (value.logFolderName !== undefined && !/^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(?:-\d+)?$/.test(value.logFolderName)) throw new Error("recovery_manifest_invalid");
+    if (value.reportFolderName !== undefined && !/^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(?:-\d+)?$/.test(value.reportFolderName)) throw new Error("recovery_manifest_invalid");
     if (value.plan.collectLogs === true && typeof value.logFolderName !== "string") throw new Error("recovery_manifest_invalid");
     if (value.plan.collectJson === false && value.plan.collectLogs !== true && !value.plan.managementTasks?.length) throw new Error("recovery_manifest_invalid");
     if (value.activeOriginalIndices !== undefined && (!Array.isArray(value.activeOriginalIndices) || value.activeOriginalIndices.some((index) => !Number.isInteger(index) || index < 0 || index >= count) || new Set(value.activeOriginalIndices).size !== value.activeOriginalIndices.length)) throw new Error("recovery_manifest_invalid");
     if (value.requiresReview !== undefined && (!Array.isArray(value.requiresReview) || value.requiresReview.some(index=>!Number.isInteger(index)||index<0||index>=count) || new Set(value.requiresReview).size!==value.requiresReview.length)) throw new Error("recovery_manifest_invalid");
+    if(value.journalSaveFailures!==undefined&&(!Array.isArray(value.journalSaveFailures)||value.journalSaveFailures.some(index=>!Number.isInteger(index)||index<0||index>=count)||new Set(value.journalSaveFailures).size!==value.journalSaveFailures.length))throw new Error("recovery_manifest_invalid");
+    if(value.successfulReadIndices!==undefined&&(!Array.isArray(value.successfulReadIndices)||value.plan.collectJson===false||value.plan.managementTasks?.length||value.successfulReadIndices.some(index=>!Number.isInteger(index)||index<0||index>=count)||new Set(value.successfulReadIndices).size!==value.successfulReadIndices.length))throw new Error("recovery_manifest_invalid");
     validateOutcomes(value, count);
     return value;
   }
@@ -92,11 +99,15 @@
       value.saveFailures = value.saveFailures.filter((event) => event.index !== index);
     }
     if (!saved && !value.saveFailures.some((event) => event.index === index)) value.saveFailures.push({ index, code: "result_save_failed" });
-    if(result&&value.plan.schemaVersion>=4&&(value.plan.collectJson===false||value.plan.managementTasks.length)){
+    if(result){
       const allowed=new Set(value.plan.schemaVersion===5?value.plan.devices[index].managementTasks:value.plan.managementTasks),safeCode=code=>typeof code==="string"&&/^[a-z0-9_]{1,80}$/.test(code)?code:null;
       const actions=(result.managementActions||[]).filter(action=>allowed.has(action.id)).map(action=>({id:action.id,status:action.status,changed:action.changed===true,writeAttempted:action.writeAttempted===true,before:action.before??null,after:action.after??null,safeError:safeCode(action.safeError)}));
+      const diagnostics=REPORT?.extract(result,value.plan,index);
       value.outcomes=(value.outcomes||[]).filter(outcome=>outcome.index!==index);
-      value.outcomes.push({index,ok:result.ok===true,...(value.plan.schemaVersion===5?{notRequested:result.notRequested===true}:{}),managementActions:actions,logStatus:result.logCollection?.status||null,safeError:safeCode(result.safeError)});
+      if(value.successfulReadIndices)value.successfulReadIndices=value.successfulReadIndices.filter(item=>item!==index);
+      if(value.plan.collectJson!==false&&!value.plan.managementTasks?.length&&diagnostics?.overall==="success"){
+        (value.successfulReadIndices||= []).push(index);
+      }else value.outcomes.push({index,ok:result.ok===true,...(value.plan.schemaVersion===5?{notRequested:result.notRequested===true}:{}),managementActions:actions,logStatus:result.logCollection?.status||null,safeError:safeCode(result.safeError),...(diagnostics?{diagnostics}:{})});
       rejectSecrets(value.outcomes);
       validateOutcomes(value, value.plan.devices.length);
     }
@@ -123,7 +134,7 @@
 
   function completionStatus(value, status) {
     validate(value);
-    return status === "completed" ? value.saveFailures.length || value.requiresReview?.length ? "completed_with_errors" : "completed" : "interrupted";
+    return status === "completed" ? value.saveFailures.length || value.journalSaveFailures?.length || value.requiresReview?.length ? "completed_with_errors" : "completed" : "interrupted";
   }
 
   const api = { FILE, create, validate, record, remaining, completionStatus };

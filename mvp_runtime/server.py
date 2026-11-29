@@ -41,6 +41,7 @@ PUBLIC_FILES = {
     "/vendor/xlsx.full.min.js": ("vendor/xlsx.full.min.js", "text/javascript; charset=utf-8"),
     "/runtime/credential-pool.js": ("runtime/credential-pool.js", "text/javascript; charset=utf-8"),
     "/runtime/polling-recovery.js": ("runtime/polling-recovery.js", "text/javascript; charset=utf-8"),
+    "/runtime/polling-report.js": ("runtime/polling-report.js", "text/javascript; charset=utf-8"),
     "/runtime/vcs-shutdown.js": ("runtime/vcs-shutdown.js", "text/javascript; charset=utf-8"),
     "/runtime/huawei-te-log-events.js": ("runtime/huawei-te-log-events.js", "text/javascript; charset=utf-8"),
     "/runtime/huawei-310-log-events.js": ("runtime/huawei-310-log-events.js", "text/javascript; charset=utf-8"),
@@ -596,6 +597,8 @@ class LocalRuntimeHandler(BaseHTTPRequestHandler):
                 result = model.begin(workspace, value.get("revision"), value.get("mode"))
             elif action == "batch":
                 result = model.batch(workspace, value.get("token"), value.get("label"), value.get("rows"))
+            elif action == "report-discard":
+                result = model.discard_polling_report(workspace,value.get("token"))
             elif action == "finish":
                 token=value.get("token")
                 if not isinstance(token,str) or not re.fullmatch(r"[0-9a-f]{32}",token):raise WorkspaceError("db_import_invalid")

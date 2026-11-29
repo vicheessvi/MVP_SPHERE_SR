@@ -1,5 +1,21 @@
 # Карта контекста
 
+## Feature 067 — отчёт опросов/изменений и XLSX причин отказа
+
+- `specs/067-polling-outcome-report/`, ADR-0071: только отчёт уже выбранных действий,
+  при любом источнике целей; vendor/model/TLS/write guards прежние.
+- `runtime/polling-report.js`: safe diagnostics/classifier, отдельные JSON/log/write/
+  save итоги, current/journal/SQL archive, фильтры/50 строк, XLSX всех страниц.
+- `runtime/polling-recovery.js`: optional diagnostics во всех режимах, scoped action
+  validation, old journal compatibility, отдельные ошибки сохранения журнала.
+- `mvp_runtime/polling_reports.py`, `read_model.py`: typed pollingReports/native mode,
+  atomic upsert, scalar archive/JSON query, cleanup только reporting staging.
+- `app.js`: monitor/import/report wiring; отчёт не запускает устройства, DB-save
+  failure не повторяет writes; источник метаданных сверяется с source digest.
+- Проверки: `scripts/test-polling-report.js`, `python_tests/test_polling_reports.py`,
+  `scripts/check-explicit-plan-ui.py --report` + `check-polling-report-ui.js`:
+  fake writes/auth/unclear/log/save failures, DB restore/journal read-only/XLSX.
+
 ## Feature 066 — явные порты и лог-фрагменты
 
 - `specs/066-explicit-ports-log-fragments/`, ADR-0070: bulk port ID retired на всех

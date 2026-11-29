@@ -22,6 +22,7 @@ from mvp_runtime.catalog import CATALOG
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--mixed",action="store_true",help="Exercise all five Answer Mode contracts and no-change/collection scopes")
+parser.add_argument("--report",action="store_true",help="Exercise outcome reporting, persisted archive and XLSX without vendor requests")
 args=parser.parse_args()
 
 with tempfile.TemporaryDirectory(prefix="sphere-explicit-plan-") as folder:
@@ -32,6 +33,12 @@ with tempfile.TemporaryDirectory(prefix="sphere-explicit-plan-") as folder:
     calls=[];plans=[]
     def adapter(device,credentials,options):
         calls.append({"ip":device["ipNormalized"],"json":options["collect_json"],"logs":options["collect_logs"],"tasks":options["management_tasks"][:],"polycom":options.get("polycom_answer_changes")})
+        if args.report:
+            ip=device["ipNormalized"]
+            if ip=="192.0.2.21":return {"ok":False,"failedStage":"authorization","safeError":"authorization_failed"}
+            if options["management_tasks"]:
+                return {"ok":ip!="192.0.2.22","managementActions":[{"id":action,"status":"failed" if ip=="192.0.2.22" else "already_compliant" if ip=="192.0.2.23" else "applied","changed":ip=="192.0.2.20","writeAttempted":ip!="192.0.2.23","safeError":"configuration_write_unconfirmed" if ip=="192.0.2.22" else None} for action in options["management_tasks"]]}
+            if options["collect_logs"] and ip=="192.0.2.22":return {"ok":True,"logCollection":{"status":"failed","safeError":"log_download_failed"}}
         result={"ok":True,"managementActions":[{"id":action,"status":"applied","changed":True,"writeAttempted":True,"before":"automatic","after":"manual"} for action in options["management_tasks"]]}
         if options["collect_logs"]:
             poly=device.get("manufacturer")=="Polycom"
@@ -61,10 +68,14 @@ with tempfile.TemporaryDirectory(prefix="sphere-explicit-plan-") as folder:
         status,_,_=request("POST","/api/admin/setup",{"username":"synthetic-admin","password":secrets.token_urlsafe(24)},cookie,csrf);assert status==200
         with patch("mvp_runtime.server.create_polling_job",factory):
             preview=str(temp.parent/("sphere-plan-"+secrets.token_hex(4)+".png"))
-            result=subprocess.run(["node",str(ROOT/("scripts/check-mixed-answer-ui.js" if args.mixed else "scripts/check-explicit-plan-ui.js"))],input=json.dumps({"url":url,"cookie":cookie,"temp":str(temp),"preview":preview}),cwd=ROOT,text=True,encoding="utf-8",capture_output=True,timeout=90)
+            result=subprocess.run(["node",str(ROOT/("scripts/check-polling-report-ui.js" if args.report else "scripts/check-mixed-answer-ui.js" if args.mixed else "scripts/check-explicit-plan-ui.js"))],input=json.dumps({"url":url,"cookie":cookie,"temp":str(temp),"preview":preview}),cwd=ROOT,text=True,encoding="utf-8",capture_output=True,timeout=120 if args.report else 90)
         if result.returncode:
             print(result.stderr,file=sys.stderr);raise SystemExit(result.returncode)
-        if args.mixed:
+        if args.report:
+            assert len(plans)==2 and len(calls)==8
+            assert all(call["tasks"]==["set_te20_auto_answer_manual"] and not call["json"] and not call["logs"] for call in calls[:4])
+            assert all(not call["tasks"] and call["json"] and call["logs"] for call in calls[4:])
+        elif args.mixed:
             assert len(plans)==3 and all(p["schemaVersion"]==5 for p in plans)
             assert len(calls)==31 and len(calls[:15])==15
             assert all(len(call["tasks"])==1 and not call["json"] and not call["logs"] for call in calls[:15])

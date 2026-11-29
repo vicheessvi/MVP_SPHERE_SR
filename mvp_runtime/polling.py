@@ -422,7 +422,10 @@ def probe_device(device: dict[str, Any], options: dict[str, Any] | None = None) 
         if collect_logs and transport not in LOG_TRANSPORTS:
             merged["logCollection"] = {"status": "protocol_required"}
         merged=_complete_management_actions(device,requested_management_tasks,merged)
-        if settings.get("strict_actions"):
+        if collect_json:
+            merged["jsonCollection"]={"status":"collected" if result.get("ok") is True else "unknown" if result.get("failedStage") in ("management_action","log_collection") else "failed"}
+        # Preserve the original authentication/model/transport cause when it already failed.
+        if settings.get("strict_actions") and merged.get("ok") is not False:
             if collect_logs and (merged.get("logCollection") or {}).get("status")!="saved":merged.update(ok=False,failedStage="log_collection",safeError="selected_log_not_completed")
             if any(item.get("status") not in ("applied","already_compliant") for item in merged.get("managementActions",[])):merged.update(ok=False,failedStage="management_action",safeError="selected_management_not_completed")
         return merged

@@ -54,6 +54,7 @@
   const PRODUCT_CATALOG = global.MVP_PRODUCT_CATALOG || (typeof module === "object" && module.exports ? require("./product-catalog") : null);
   if (!PRODUCT_CATALOG) throw new Error("Каталог продукта не загружен");
   const CREDENTIAL_POOL = global.MVP_CREDENTIAL_POOL || (typeof module === "object" && module.exports ? require("./runtime/credential-pool") : null);
+  const POLLING_REPORT = global.MVP_POLLING_REPORT || (typeof module === "object" && module.exports ? require("./runtime/polling-report") : null);
   if (!CREDENTIAL_POOL) throw new Error("Модуль проверки учётных данных не загружен");
   const TE_LOG_EVENTS = global.MVP_HUAWEI_TE_LOG_EVENTS || (typeof module === "object" && module.exports ? require("./runtime/huawei-te-log-events") : null);
   if (!TE_LOG_EVENTS) throw new Error("Модуль анализа логов Huawei TE не загружен");
@@ -1517,6 +1518,7 @@
       ok: getCaseInsensitive(payload, "ok") ?? null,
       adapterKey: typeof getCaseInsensitive(payload, "adapterKey") === "string" ? getCaseInsensitive(payload, "adapterKey").slice(0, 128) : null,
       failedStage: getCaseInsensitive(payload, "failedStage") ?? null,
+      pollingDiagnostics: POLLING_REPORT?.extract(payload) || null,
       ping: getCaseInsensitive(payload, "ping") ?? null,
       webInterface: getCaseInsensitive(payload, "webInterface") ?? null,
       webBlocks: getCaseInsensitive(payload, "webBlocks") ?? null
@@ -6915,12 +6917,60 @@
     formatStatus:formatPollStatus,
     activity:(value)=>{ui.exportActivity=value?.completed?null:value;if(value?.completed)ui.lastOperation={message:value.detail||"Файл подготовлен и передан браузеру.",type:"info"};refreshOperationStrip();}
   });
+  const pollingReports=POLLING_REPORT?.createController({
+    databaseMode:()=>ui.dbMode,
+    connection:()=>ui.dbMode&&ui.adminAccess?.adminUnlocked&&ui.workspaceStatus?.status==="ready"?{workspace:ui.workspaceStatus.workspaceId,revision:dbViews.revision}:null,
+    query:(data,options)=>pollingReportRequest("view",data,pollingReportsConnection(),options),
+    save:savePollingReportRows,hash:sha256Text,active:()=>Boolean(automaticPollingMonitor),
+    reload:async()=>{const info=await dbRequest("bootstrap");if(info.revision!==dbViews.revision){dbViews.setRevision(info);ui.workspaceStatus.dataRevision=info.revision;ui.dbOperationalRevision=null;}},
+    hasManual:()=>state.pollingResults.length>0,
+    context:plan=>{const dedicated=["device_list","port_closure_list"].includes(plan.targetSource);if(!plan.targetSourceSha256||(dedicated?managementTargetListSession?.sourceSha256:state.srImports.at(-1)?.rawSha256)!==plan.targetSourceSha256)return [];const locations=new Map(state.locations.map(item=>[item.id,item]));return (dedicated?managementTargetListSession.devices:state.inventoryDevices).map(device=>({...device,locationName:locations.get(device.locationId)?.name||device.locationName||device.roomName,address:locations.get(device.locationId)?.address||device.address||device.roomAddress}));},
+    manualRows:()=>{const devices=new Map(state.inventoryDevices.map(item=>[item.id,item])),locations=new Map(state.locations.map(item=>[item.id,item]));return state.pollingResults.map(result=>{const device=devices.get(result.deviceId)||{};return POLLING_REPORT.fromImported(result,device,locations.get(device.locationId)||{});});},
+    update:updatePollingReportPanel,render:()=>{if(ui.route==="upload")render();},
+    download:(bytes,name)=>downloadBlob(bytes,name,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    message:(message,type)=>{setMessage(message,type);ui.lastOperation={message,type};refreshOperationStrip();}
+  });
+
+  function pollingReportsConnection(){return {workspace:ui.workspaceStatus?.workspaceId,revision:dbViews?.revision};}
+  function pollingReportRequest(action,data,target,options={}){
+    return runtimeRequest("/api/workspace/db",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...data,action,workspace:target.workspace}),operationLabel:"Отчёт результатов задач",...options});
+  }
+  function updatePollingReportPanel(){
+    const panel=app.querySelector?.("[data-polling-report]");if(!panel||typeof document.createElement!=="function")return ui.route!=="upload";
+    const template=document.createElement("template");template.innerHTML=pollingReports.render();panel.replaceWith(template.content.firstElementChild);return true;
+  }
+  async function savePollingReportRows(rows,onStored){
+    if(!ui.dbMode||ui.workspaceStatus?.status!=="ready"||ui.inventoryBusy||ui.logImportBusy||ui.dbPendingWrite&&ui.dbPendingWrite.mode!=="polling")throw new Error("report_save_deferred");
+    if(ui.dbPendingWrite?.mode==="polling"){
+      const pending=ui.dbPendingWrite,target={workspace:pending.workspace||ui.workspaceStatus.workspaceId};
+      await pollingReportRequest("report-discard",{token:pending.token},target);
+      ui.dbPendingWrite=null;
+      if(ui.workspaceStatus?.workspaceId===target.workspace){const info=await pollingReportRequest("bootstrap",{},target);dbViews.setRevision(info);ui.workspaceStatus.dataRevision=info.revision;ui.dbOperationalRevision=null;}
+    }
+    const target=pollingReportsConnection(),operationalCurrent=ui.dbOperationalRevision===target.revision;
+    const token=(await pollingReportRequest("begin",{revision:target.revision,mode:"polling"},target)).token;
+    ui.dbPendingWrite={token,mode:"polling",workspace:target.workspace};let resolved=false;
+    try{
+      for(let offset=0;offset<rows.length;offset+=250){await pollingReportRequest("batch",{token,label:"pollingReports",rows:rows.slice(offset,offset+250)},target);onStored(Math.min(rows.length,offset+250),rows.length);}
+      await pollingReportRequest("finish",{token},target);
+      const info=await pollingReportRequest("bootstrap",{},target);
+      if(ui.workspaceStatus?.workspaceId===target.workspace){dbViews.setRevision(info);ui.workspaceStatus.dataRevision=info.revision;if(operationalCurrent)ui.dbOperationalRevision=info.revision;ui.workspaceSaveStatus="saved";ui.workspaceSaveError=null;}
+      resolved=true;
+    }catch(error){
+      try{await pollingReportRequest("report-discard",{token},target);resolved=true;}catch{/* Unknown DB writes remain a blocker; only this reporting token may be retried. */}
+      throw error;
+    }finally{if(resolved&&ui.dbPendingWrite?.token===token&&ui.dbPendingWrite.mode==="polling")ui.dbPendingWrite=null;}
+  }
+  async function refreshPollingReport(recovery,index){
+    try{await pollingReports?.setCurrent(recovery.manifest,recovery.runDirectory.name,index);}
+    catch{setMessage("Не удалось обновить таблицу отчёта. Журнал выполнения сохранён отдельно; команды устройствам не повторяются.","warning");}
+  }
 
   document.addEventListener("click", handleClick);
   document.addEventListener("submit", handleSubmit);
   document.addEventListener("change", handleChange);
   global.addEventListener?.("beforeunload", (event) => {
-    if (ui.logImportBusy || ui.inventoryBusy || workspaceSaveInFlight || ui.workspaceSaveStatus === "error") {
+    if (ui.logImportBusy || ui.inventoryBusy || workspaceSaveInFlight || pollingReports?.saving || ui.workspaceSaveStatus === "error") {
       event.preventDefault();
       event.returnValue = "";
     }
@@ -7396,7 +7446,6 @@
       try {
         const fileHandle = await child.getFileHandle(POLLING_RECOVERY.FILE);
         const file = await fileHandle.getFile();
-        if (file.size > 16 * 1024 * 1024) continue;
         const manifest = POLLING_RECOVERY.validate(JSON.parse(await file.text()));
         if (manifest.status !== "completed") found.push({ manifest, runDirectory: { name, handle: child } });
       } catch { /* unrelated or incomplete folder */ }
@@ -7416,6 +7465,7 @@
     selectedPollingRecovery.originalIndices = selectedPollingRecovery.manifest.activeOriginalIndices || selectedPollingRecovery.manifest.plan.devices.map((_, index) => index);
     const monitorToken = Symbol("automatic-polling-reattach");
     automaticPollingMonitor = monitorToken;
+    await refreshPollingReport(selectedPollingRecovery);
     void monitorAutomaticPolling(active.activeJobId, monitorToken, selectedPollingRecovery, logRunDirectory);
     return true;
   }
@@ -7494,14 +7544,19 @@
             }
             const originalIndex = recovery.originalIndices[pending.index];
             POLLING_RECOVERY.record(recovery.manifest, originalIndex, saved,pending.payload);
-            await writePollingRecovery(runDirectory, recovery.manifest);
+            recovery.manifest.journalSaveFailures=(recovery.manifest.journalSaveFailures||[]).filter(index=>index!==originalIndex);
+            try{await writePollingRecovery(runDirectory, recovery.manifest);}
+            catch(error){recovery.manifest.journalSaveFailures.push(originalIndex);throw error;}
             await runtimeRequest(`/api/polling/jobs/${encodeURIComponent(jobId)}/result/${encodeURIComponent(pending.resultId)}/ack`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ saved }) });
+            await refreshPollingReport(recovery,originalIndex);
           }
         }
         if(ui.route==="upload")render();
         if (["completed", "cancelled", "failed"].includes(status.status)) {
           recovery.manifest.status = POLLING_RECOVERY.completionStatus(recovery.manifest,status.status);
+          recovery.manifest.executionError=POLLING_REPORT?.REASONS[status.safeError]?status.safeError:null;
           await writePollingRecovery(runDirectory, recovery.manifest);
+          await refreshPollingReport(recovery);
           selectedPollingRecovery = recovery.manifest.status === "completed" ? null : recovery;
           ui.pollingRecoverySummary = selectedPollingRecovery ? { folder: runDirectory.name, remaining: recovery.manifest.plan.devices.length - recovery.manifest.savedIndices.length, requiresReview: recovery.manifest.requiresReview?.length || 0 } : null;
           const message = status.status === "completed"
@@ -7518,11 +7573,15 @@
     } catch (error) {
       try { await runtimeRequest(`/api/polling/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch { /* runtime may already be gone */ }
       selectedPollingRecovery = recovery;
+      recovery.manifest.status="interrupted";
+      recovery.manifest.executionError=POLLING_REPORT?.REASONS[error.safeCode]?error.safeCode:"interrupted";
+      await refreshPollingReport(recovery);
       ui.pollingRecoverySummary = { folder: recovery.runDirectory.name, remaining: recovery.manifest.plan.devices.length - recovery.manifest.savedIndices.length, requiresReview: recovery.manifest.requiresReview?.length || 0 };
       setMessage(automaticPollingErrorMessage(error.safeCode || "result_save_failed"), "error");
       render();
     } finally {
       if (automaticPollingMonitor === monitorToken) automaticPollingMonitor = null;
+      await pollingReports?.persist();
       credentialPoolSession = null;
       ui.credentialSummary = null;
       if (ui.route === "upload") render();
@@ -7544,6 +7603,7 @@
     const logRunDirectory = exported.payload.collectLogs ? await createPollingRunDirectory(logOutputRootHandle, startedAt) : null;
     const runDirectory = exported.payload.collectJson||!exported.payload.collectLogs ? await createPollingRunDirectory(pollingOutputRootHandle, startedAt) : logRunDirectory;
     const manifest = POLLING_RECOVERY.create(exported.payload, allowInsecureTls);
+    manifest.reportFolderName=runDirectory.name;
     if (logRunDirectory) manifest.logFolderName = logRunDirectory.name;
     const recovery = { manifest, runDirectory, originalIndices: exported.payload.devices.map((_, index) => index) };
     await writePollingRecovery(runDirectory, manifest);
@@ -7558,6 +7618,7 @@
     ui.automaticPolling = { jobId: started.jobId, status: started.status, total: exported.payload.devices.length, processed: 0, successful: 0, failed: 0, unsupported: 0, collectLogs: exported.payload.collectLogs === true, allowInsecureTls: allowInsecureTls === true };
     const monitorToken = Symbol("automatic-polling-monitor");
     automaticPollingMonitor = monitorToken;
+    await refreshPollingReport(recovery);
     render();
     void monitorAutomaticPolling(started.jobId, monitorToken, recovery, logRunDirectory);
   }
@@ -7604,6 +7665,7 @@
     ui.automaticPolling = { jobId: started.jobId, status: started.status, total: remaining.originalIndices.length, processed: 0, saved: 0, saveFailed: 0, collectJson: recoveryPlan.collectJson !== false, collectLogs: recoveryPlan.collectLogs === true, allowInsecureTls: recovery.manifest.allowInsecureTls, runFolderName: recovery.runDirectory.name };
     const monitorToken = Symbol("automatic-polling-resume");
     automaticPollingMonitor = monitorToken;
+    await refreshPollingReport(recovery);
     render();
     void monitorAutomaticPolling(started.jobId, monitorToken, recovery, logRunDirectory);
   }
@@ -7920,7 +7982,7 @@
       return `<header class="page-header"><h1>Локальное хранилище</h1></header><section class="db-section"><h2>Рабочая база SQLite</h2><p class="mono break-word">${escapeHtml(ui.workspaceStatus?.path)}</p><p>Интерфейс получает сводки и страницы. Полная история SR, JSON и событий не восстанавливается в память вкладки.</p><p>Устройств в истории: ${counts.inventoryDevices||0} · JSON: ${counts.pollingResults||0} · логов: ${counts.logRows||0}</p><p class="muted">Оригиналы логов и пароли не копируются. Ранее сохранённые порции остаются в этой же папке.</p></section>`;
     }
     if (descriptor.renderer === "settings") return renderSettings(user);
-    if (descriptor.renderer === "upload") return renderUpload() + (ui.dbMode ? `<section class="db-section section-gap"><div class="section-heading"><h2>Источники в базе</h2><button type="button" class="button secondary" data-db-sources>${ui.dbSourcesVisible?"Скрыть":"Показать логи"} · ${dbViews.bootstrap?.counts?.logRows||0}</button></div>${ui.dbSourcesVisible?dbViews.render({route:"log-sources",renderer:"logs",title:"Метаданные импортированных логов",compact:true}):""}</section>` : "");
+    if (descriptor.renderer === "upload") return renderUpload() + (pollingReports?.render()||"") + (ui.dbMode ? `<section class="db-section section-gap"><div class="section-heading"><h2>Источники в базе</h2><button type="button" class="button secondary" data-db-sources>${ui.dbSourcesVisible?"Скрыть":"Показать логи"} · ${dbViews.bootstrap?.counts?.logRows||0}</button></div>${ui.dbSourcesVisible?dbViews.render({route:"log-sources",renderer:"logs",title:"Метаданные импортированных логов",compact:true}):""}</section>` : "");
     if (descriptor.renderer === "reboots") return renderReboots();
     if (descriptor.renderer === "project-versions") return renderVersionModule("project");
     if (descriptor.renderer === "firmware-versions") return renderVersionModule("firmware");
@@ -9165,6 +9227,7 @@
   }
 
   async function handleClick(event) {
+    if(pollingReports?.handleClick(event.target))return;
     if (event.target.closest("[data-clear-management-target-list]")) {
       if (ui.managementTargetBusy || automaticPollingMonitor) return;
       if (managementTargetFileInputSession) managementTargetFileInputSession.value = "";
@@ -9789,6 +9852,8 @@
   }
 
   async function handleSubmit(event) {
+    const reportForm=event.target.closest("[data-report-filters]");
+    if(reportForm){event.preventDefault();pollingReports?.handleSubmit(reportForm);return;}
     const dbForm = event.target.closest("[data-db-filters]");
     if (ui.dbMode && dbForm) { event.preventDefault(); dbViews.handleSubmit(dbForm); return; }
     const adminForm = event.target.closest("[data-admin-access-form]");
@@ -10571,6 +10636,13 @@
   }
 
   async function handleChange(event) {
+    if(event.target.matches("[data-report-journal]")){
+      const file=event.target.files?.[0];if(!file)return;
+      try{await pollingReports.openJournal(file,value=>POLLING_RECOVERY.validate(value));}
+      catch{setMessage("Журнал результатов не принят. Выберите корректный polling-recovery.json; повторный опрос не запускался.","error");render();}
+      return;
+    }
+    if(pollingReports?.handleChange(event.target))return;
     const dbFilterForm=event.target.closest("[data-db-filters]");
     if(ui.dbMode&&dbFilterForm){dbViews.handleChange(event.target,dbFilterForm);return;}
     const pollingPlanForm = event.target.closest("[data-polling-plan-form]");

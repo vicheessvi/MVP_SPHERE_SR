@@ -4,7 +4,7 @@
 
 Проект подготовлен к дальнейшему редактированию через ИИ-агента и GitHub SpecKit.
 
-- Видение: `docs/project-vision.md`. Текущая feature: `specs/066-explicit-ports-log-fragments/`; DB-first архитектура feature 061 сохраняется.
+- Видение: `docs/project-vision.md`. Текущая feature: `specs/067-polling-outcome-report/`; DB-first архитектура feature 061 сохраняется.
 - Интерфейс: Windows, HTML5, CSS3, Vanilla JavaScript, browser File/System Access API, vendored SheetJS CE 0.20.3.
 - Production runtime автоматического опроса: установленный Python 3.11+ и только стандартная библиотека; `START_MVP_SPHERE_SR.py` открывает авторизованную loopback-сессию.
 - Node.js используется только при разработке для JavaScript regression/reference checks и не требуется пользователю.
@@ -16,6 +16,30 @@
 - Feature 061: миллион событий — контрольный масштаб, не лимит.
 
 ## Правила работы агента
+
+- Feature 067 / ADR-0071: отчёт выбранных действий охватывает JSON/logs/management
+  при любом источнике целей, а также сохранение/прерывание/no-change. Только safe
+  diagnostic enum/codes, без raw errors/credentials; первичная причина отказа не
+  заменяется общим strict-actions сообщением. jsonCollection — метаданные уже
+  выполненного JSON-чтения, не новый vendor request. Recovery outcomes всех режимов
+  имеют optional diagnostics; old journals читаются, отсутствующие сведения unknown.
+  Полностью успешные JSON/read-only результаты хранят компактный successfulReadIndices
+  proof, не дублируют diagnostics на десятки тысяч строк; proof не разрешён в write
+  планах и не пересекается с error outcomes. Это не вывод успеха из savedIndices.
+  Журналы метаданных не отбрасываются скрытыми byte ceilings 16/32 MiB; лимиты
+  отдельных файлов JSON-результатов и HTTP-порций не менялись, общего лимита БД нет.
+  Журнал можно открыть только для отчёта, без выбора resume/нового job. Row scope
+  diagnostics обязан совпадать с device binding. Портовые guards 066 не ослаблены;
+  retired ID допустим только как историческая подпись в отчёте, не для исполнения.
+  Native mode polling пишет только typed pollingReports атомарным upsert run/index;
+  архив/импортированные JSON читаются SQL-страницами <=100, не полным restore.
+  Существующие подтверждённые реквизиты источника не стираются пустым context при
+  повторном открытии того же journal. report-discard удаляет только неопубликованный
+  reporting token, не SR/JSON/log staging и не опубликованные доказательства.
+  Неясная DB write остаётся блокером; ошибка отчёта не повторяет vendor write.
+  XLSX — все строки фильтров, literal text, progress/cancel, fixed revision/source.
+  Ошибки файла JSON и служебного журнала различаются; ошибка сохранения не доказывает
+  неуспех изменения параметра. Последний operational job не заменяет историческую БД.
 
 - Feature 066 / ADR-0070 по явному требованию администратора отменяет общую
   disable_insecure_management_services: нет checkbox/port counters, launch/probe/

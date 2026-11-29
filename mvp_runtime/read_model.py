@@ -17,11 +17,12 @@ from typing import Any
 
 from .workspace import WorkspaceError, _hex, _inspect_safe
 from .rf_calendar import CALENDAR_SOURCE, CALENDAR_VERSION, day_kind, period_bounds
+from . import polling_reports
 
 VERSION = 1
 LABELS = {"users", "projects", "snapshots", "assets", "matchDecisions", "changeSets", "baselineAssignments",
           "reviewDecisions", "retentionAudits", "history", "srImports", "locations", "inventoryDevices",
-          "pollingRuns", "pollingResults", "deviceChanges", "inventoryIssues", "logRows", "logRegistry",
+          "pollingRuns", "pollingResults", "pollingReports", "deviceChanges", "inventoryIssues", "logRows", "logRegistry",
           "events:te", "events:huawei310", "events:huawei300Bar", "events:huawei300Box", "events:json"}
 COLS = ("label", "key", "device", "stamp", "kind", "category", "maker", "model", "loc", "domain", "vip",
         "overall", "ip", "name", "address", "fw", "project", "site", "status", "gap", "known", "anomaly",
@@ -157,12 +158,14 @@ def label_for(path: str) -> str | None:
 def record(label: str, value: dict) -> tuple:
     if label not in LABELS or not isinstance(value, dict):
         raise WorkspaceError("db_record_invalid")
+    if label == "pollingReports":
+        polling_reports.validate_row(value)
     observation = boot_observation(value) if label=="pollingResults" else None
     if observation is not None: value={**value,"_dbBoot":observation}
     payload = encode(value)
     digest = hashlib.sha256(payload.encode()).hexdigest()
     key = text(value.get("id") or value.get("path") or value.get("rawSha256")) or digest
-    status = text(value.get("operationalStatus") or value.get("pollStatus"))
+    status = text(value.get("overall") if label == "pollingReports" else value.get("operationalStatus") or value.get("pollStatus"))
     if label == "pollingResults":
         if value.get("parseStatus") != "parsed":status="processing_error"
         elif value.get("matchStatus") != "matched":status="unmatched"
@@ -224,6 +227,8 @@ class ReadModel:
             WHERE label='pollingResults'""")
         connection.execute("CREATE INDEX IF NOT EXISTS rm_idx_staged_source ON rm_staging(batch,source) WHERE label='pollingResults'")
         connection.execute("CREATE INDEX IF NOT EXISTS rm_idx_staged_device ON rm_staging(batch,device,stamp DESC,key) WHERE label='pollingResults'")
+        connection.execute("CREATE INDEX IF NOT EXISTS rm_idx_polling_report_run ON rm_records(json_extract(payload,'$.runId'),stamp DESC,key) WHERE label='pollingReports'")
+        connection.execute("CREATE INDEX IF NOT EXISTS rm_idx_polling_result_run ON rm_records(json_extract(payload,'$.runId'),stamp DESC,key) WHERE label='pollingResults'")
         connection.execute("""CREATE INDEX IF NOT EXISTS rm_idx_event_scope ON rm_records(
             label,device,stamp DESC,key,ip,kind,validation,gap,known,anomaly) WHERE label GLOB 'events:*'""")
         for table in ("rm_records","rm_staging"):
@@ -405,7 +410,7 @@ class ReadModel:
                     "next": rows[199]["key"] if len(rows) > 200 else None}
 
     def begin(self, workspace: str, revision: str, mode: str) -> dict:
-        if mode not in {"sr", "json", "logs", "logs-replace"}:
+        if mode not in {"sr", "json", "logs", "logs-replace", "polling"}:
             raise WorkspaceError("db_import_invalid")
         token = uuid.uuid4().hex
         with closing(self.connect(workspace)) as c, c:
@@ -417,6 +422,18 @@ class ReadModel:
                 if previous:return {"token":previous[0]}
             c.execute("INSERT INTO rm_imports VALUES(?,?,?)", (token, revision, mode))
         return {"token": token}
+
+    def discard_polling_report(self, workspace: str, token: str) -> dict:
+        if not _hex(token,32):
+            raise WorkspaceError("db_import_invalid")
+        with closing(self.connect(workspace)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            found=c.execute("SELECT mode FROM rm_imports WHERE token=?",(token,)).fetchone()
+            if found and found[0]!="polling":
+                raise WorkspaceError("db_import_invalid")
+            c.execute("DELETE FROM rm_staging WHERE batch=? AND label='pollingReports'",(token,))
+            c.execute("DELETE FROM rm_imports WHERE token=? AND mode='polling'",(token,))
+        return {"discarded":True}
 
     @staticmethod
     def require_import(c, token: str):
@@ -435,11 +452,24 @@ class ReadModel:
             c.execute("BEGIN IMMEDIATE")
             imp = self.require_import(c, token)
             allowed = {"sr": {"inventoryDevices", "locations", "srImports", "inventoryIssues"},
+                       "polling": {"pollingReports"},
                        "json": {"pollingResults", "pollingRuns", "deviceChanges", "inventoryIssues", "history"},
                        "logs": {"logRows", "logRegistry", *(name for name in LABELS if name.startswith("events:") and name!="events:json")},
                        "logs-replace": {"logRows", "logRegistry", *(name for name in LABELS if name.startswith("events:") and name!="events:json")}}[imp["mode"]]
             if label not in allowed:
                 raise WorkspaceError("db_import_invalid")
+            if label=="pollingReports":
+                enriched=[]
+                for row in rows:
+                    polling_reports.validate_row(row)
+                    old=c.execute("SELECT payload FROM rm_staging WHERE batch=? AND label=? AND key=?",(token,label,row["id"])).fetchone()
+                    if old is None:old=c.execute("SELECT payload FROM rm_records WHERE label=? AND key=?",(label,row["id"])).fetchone()
+                    if old:
+                        previous=json.loads(old[0]);row={**row}
+                        for field in ("deviceId","deviceName","domain","locationId","locationName","address"):
+                            if not row[field]:row[field]=previous.get(field,"")
+                    enriched.append(row)
+                rows=enriched
             if label.startswith("events:"):
                 merged = []
                 for row in rows:
@@ -924,6 +954,8 @@ class ReadModel:
         return {**result,**self.rows(c,row_query,detail_args,page,size)}
 
     def _view(self, c, name, filters, page, size):
+        if name == "polling-report":
+            return polling_reports.view(c, filters, page, size)
         if name=="offhours":
             return self.offhours(c,filters,page,size)
         if name=="facets":

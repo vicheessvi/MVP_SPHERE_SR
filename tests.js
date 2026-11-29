@@ -27,6 +27,9 @@
   const timelineExpected = global.MvpSphereSRTimelineExpectations;
   const baselineExpected = global.MvpSphereSRBaselineExpectations;
   const tests = [];
+  if (typeof require === "function") test("Отчёт любых выбранных задач различает частичный успех, неясную запись и ошибки сохранения", async () => {
+    await require("./scripts/test-polling-report").run();
+  });
 
   if (typeof require === "function") test("Фрагменты журналов публикуются с provenance, а короткое чтение не становится успехом", async () => {
     await require("./scripts/test-log-fragments").run();

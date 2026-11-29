@@ -2079,3 +2079,31 @@ table .mono {
   }
 }
 .card[hidden] { display: none !important; }
+
+/* Execution reporting is bounded, separate from the live polling form. */
+.polling-report { border-top: 4px solid #23796c; }
+.report-heading, .report-toolbar, .report-pager { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.report-heading h2 { margin: .25rem 0 .65rem; }
+.report-filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(175px,1fr)); gap: .8rem; align-items: end; margin: 1.25rem 0; }
+.report-filters label { display: grid; gap: .4rem; font-size: .85rem; font-weight: 600; color: #3d5057; }
+.report-filters input, .report-filters select { width: 100%; min-width: 0; padding: .7rem; border: 1px solid #cad7da; border-radius: 9px; background: #fff; font: inherit; }
+.report-search { grid-column: span 2; }
+.report-counts { display: flex; gap: .65rem; flex-wrap: wrap; margin: .8rem 0 1.1rem; }
+.report-count { display: flex; align-items: center; gap: .65rem; padding: .7rem 1rem; border: 1px solid #d8dfe3; border-radius: 11px; background: #f4f7f9; cursor: pointer; color: #354b59; text-align: left; }
+.report-count b { font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.report-count.good { color: #21665a; background: #edf8f2; border-color: #c2e5d4; }
+.report-count:hover { box-shadow: 0 3px 12px #143e3920; border-color: #47998e; }
+.report-toolbar { margin: .7rem 0; }
+.polling-report table { min-width: 1060px; }
+.polling-report td { vertical-align: top; max-width: 440px; }
+.polling-report td small { display: block; margin-top: .35rem; color: #5e707c; overflow-wrap: anywhere; }
+.report-badge { display: inline-block; border-radius: 7px; padding: .4rem .65rem; background: #eef1f5; color: #485765; font-weight: 650; white-space: nowrap; }
+.report-success { background: #e4f5ea; color: #226147; }
+.report-failed, .report-save_failed { background: #fcebea; color: #a33b37; }
+.report-review_required { background: #f7eafb; color: #7b3d8a; }
+.report-partial, .report-unsupported { background: #fff1d6; color: #80581f; }
+.report-pager { margin-top: .8rem; font-size: .85rem; color: #5d707a; }
+.report-progress { padding: .9rem 1rem; border-radius: 9px; color: #1e655b; background: #e9f5f2; font-variant-numeric: tabular-nums; }
+.report-journal { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; padding: .8rem 0; font-size: .9rem; color: #415b65; }
+.report-note { font-size: .85rem; line-height: 1.6; color: #61737b; border-left: 3px solid #bdcdd2; padding-left: .9rem; }
+@media(max-width:600px) { .report-search { grid-column: auto; } .report-counts { gap: .4rem; } .report-count { padding: .55rem .65rem; flex: 1 1 45%; } }
