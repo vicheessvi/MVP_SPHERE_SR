@@ -136,6 +136,13 @@
     keywords: [category.title.toLocaleLowerCase("ru-RU"), category.srValue.toLocaleLowerCase("ru-RU"), category.id]
   }));
 
+  const hostnameModules=EQUIPMENT_CATEGORY_CATALOG.map((category,index)=>({
+    route:`hostname-${category.route}`,renderer:"hostname",parentRoute:"hostname-control",category:category.id,title:category.title,order:41+index,helpId:`module-hostname-${category.route}`,contextHelp:true,
+    summary:`Контроль сетевого Host Name и префикса ${category.id==="vcs"?"VKS-":"VAC-"} в категории «${category.title}».`,
+    details:"Все текущие устройства категории из SR, последнее наблюдение сетевого Host Name из JSON и версия правила префикса. Корректные и нецелевые имена отделены от неподтверждённых данных и отсутствующего контракта. Site Name/System Name не заменяют сетевое имя. Фильтры и диаграммы работают по одной выборке; модуль не переименовывает устройства и не отправляет команды.",
+    keywords:["host name","hostname","префикс",category.title.toLocaleLowerCase("ru-RU"),category.id]
+  }));
+
   const MODULE_CATALOG = deepFreeze([
     {
       route: "dashboard", renderer: "dashboard", title: "Главный экран", order: 10, helpId: "module-dashboard", contextHelp: true,
@@ -181,6 +188,11 @@
       keywords: ["оборудование", "категории", "перечень"]
     },
     ...equipmentModules,
+    {route:"hostname-control",renderer:"hostname-overview",title:"Актуализация Host Name СУ ММК, контроль префиксов",order:40,helpId:"module-hostname-control",contextHelp:true,
+      summary:"Сетевые имена по последнему JSON: семь категорий, строгие VAC-/VKS-, таблица и круговые диаграммы.",
+      details:"Откройте подраздел нужного типа устройств. Для терминалов ВКС требуется VKS-, для остальных указанных категорий VAC-, строго в верхнем регистре и с ASCII-дефисом. Нецелевые имена состоят из отсутствующего префикса и подтверждённого пустого значения. Ошибка/отсутствие JSON или неподтверждённое сетевое поле не считаются пустым именем. Первоначально подтверждён Host Name Extron; ВКС с Site Name/System Name остаются в отдельной неподтверждённой группе. Охват расширяется через контракты JSON и источники сетевого имени. Актуализация здесь — контроль данных, без переименования, фонового опроса или DNS-запросов.",
+      keywords:["host name","hostname","су ммк","контроль префиксов","vac","vks"]},
+    ...hostnameModules,
     {
       route: "upload", renderer: "upload", title: "Загрузка данных и опрос устройств", order: 50, helpId: "module-upload", contextHelp: false,
       summary: "Загрузка SR/JSON/логов, только выбранные действия опроса и изменения параметров, таблица результатов с причинами и Excel.",
@@ -276,7 +288,7 @@
   }
 
   function buildInventoryRoutes(modules) {
-    return deepFreeze(Object.fromEntries(orderedModules(modules).filter((item) => item.category).map((item) => [item.route, { category: item.category, title: item.title, help: item.helpId }])));
+    return deepFreeze(Object.fromEntries(orderedModules(modules).filter((item) => item.renderer==="inventory"&&item.category).map((item) => [item.route, { category: item.category, title: item.title, help: item.helpId }])));
   }
 
   function buildStatusHelpSection(terms, descriptors) {
@@ -305,7 +317,7 @@
     const terms = input.uiTerms || UI_TERMS;
     const statusDescriptors = input.statusDescriptors || STATUS_DESCRIPTORS;
     const pollingHelpEntries = input.pollingHelpEntries || POLLING_HELP_ENTRIES;
-    const allowedRenderers = new Set(input.allowedRenderers || ["dashboard", "reboots", "planned", "project-versions", "firmware-versions", "connection-errors", "equipment", "inventory", "upload", "settings", "reference"]);
+    const allowedRenderers = new Set(input.allowedRenderers || ["dashboard", "reboots", "planned", "project-versions", "firmware-versions", "connection-errors", "equipment", "inventory", "hostname", "hostname-overview", "upload", "settings", "reference"]);
     const errors = [];
     const russian = /[А-Яа-яЁё]/;
 

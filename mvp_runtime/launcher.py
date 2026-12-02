@@ -21,6 +21,8 @@ REQUIRED_FILES = (
     "runtime/credential-pool.js",
     "runtime/polling-recovery.js",
     "runtime/polling-report.js",
+    "runtime/hostname-policy.js",
+    "runtime/hostname-audit.js",
     "runtime/vcs-shutdown.js",
     "runtime/huawei-te-log-events.js",
     "runtime/huawei-310-log-events.js",

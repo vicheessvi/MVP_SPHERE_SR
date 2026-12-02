@@ -279,7 +279,7 @@ def build_web_blocks(values: dict[str, Any], ip: str) -> dict[str, Any]:
     })
     lan = _compact({
         "DHCP": _format_dhcp(_first_defined(values.get("dhcp"), deep_find(lan_source, ["dhcp"]))),
-        "Host Name": _first_defined(values.get("hostName"), deep_find(lan_source, ["hostname"]), deep_find(tlp, ["hostname"])),
+        "Host Name": values["hostName"] if isinstance(values.get("hostName"),str) else _first_defined(values.get("hostName"), deep_find(lan_source, ["hostname"]), deep_find(tlp, ["hostname"])),
         "IP Address": _first_defined(deep_find(lan_source, ["ipaddress", "ip"]), ip),
         "Subnet Mask": deep_find(lan_source, ["subnetmask", "subnet"]),
         "Gateway": deep_find(lan_source, ["gateway"]),
@@ -396,4 +396,10 @@ def poll_extron_device(device: dict[str, Any], credentials: Any, options: dict[s
     evidence = sum(values.get(key) is not None for key in ("modelName", "serialNumber", "fwVersion", "macAddress"))
     if evidence == 0:
         return {**base, "failedStage": "resources", "safeError": "resource_schema_unconfirmed", "webInterface": {"ok": True, "evidence": "Extron web UI markers and dynamic resources found", "markers": discovery["markers"]}, "diagnostics": {"discoveredResourceKeys": list(discovery["resources"]), "resourceErrors": resource_errors}}
-    return {**base, "ok": True, "uptimeObservedAt": uptime_observed_at, "webInterface": {"ok": True, "evidence": "Extron web UI markers and dynamic resources found", "markers": discovery["markers"], "insecureTls": not reject_unauthorized}, "webBlocks": build_web_blocks(values, ip), "readMode": "targeted", "diagnostics": {"discoveredResourceKeys": list(discovery["resources"]), "resourceErrors": resource_errors}}
+    result={**base, "ok": True, "uptimeObservedAt": uptime_observed_at, "webInterface": {"ok": True, "evidence": "Extron web UI markers and dynamic resources found", "markers": discovery["markers"], "insecureTls": not reject_unauthorized}, "webBlocks": build_web_blocks(values, ip), "readMode": "targeted", "diagnostics": {"discoveredResourceKeys": list(discovery["resources"]), "resourceErrors": resource_errors}}
+    if "hostName" in discovery["resources"]:
+        value=values.get("hostName")
+        read=("hostName" not in resource_errors and isinstance(value,str) and len(value)<=512 and not re.search(r"[\x00-\x1f\x7f]",value))
+        result["hostName"]={"schemaVersion":1,"meaning":"network_hostname","status":("read" if value.strip() else "empty") if read else "unavailable",
+                            "value":value if read else None,"source":"extron_host_name_resource_v1","observedAt":captured_at}
+    return result

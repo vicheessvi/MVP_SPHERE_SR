@@ -4,7 +4,7 @@
 
 Проект подготовлен к дальнейшему редактированию через ИИ-агента и GitHub SpecKit.
 
-- Видение: `docs/project-vision.md`. Текущая feature: `specs/068-offhours-domain-summary/`; DB-first архитектура feature 061 сохраняется.
+- Видение: `docs/project-vision.md`. Текущая feature: `specs/069-hostname-prefix-control/`; DB-first архитектура feature 061 сохраняется.
 - Интерфейс: Windows, HTML5, CSS3, Vanilla JavaScript, browser File/System Access API, vendored SheetJS CE 0.20.3.
 - Production runtime автоматического опроса: установленный Python 3.11+ и только стандартная библиотека; `START_MVP_SPHERE_SR.py` открывает авторизованную loopback-сессию.
 - Node.js используется только при разработке для JavaScript regression/reference checks и не требуется пользователю.
@@ -16,6 +16,24 @@
 - Feature 061: миллион событий — контрольный масштаб, не лимит.
 
 ## Правила работы агента
+
+- Feature 069 / ADR-0073: контроль только сетевого Host Name по последнему JSON
+  текущего SR-устройства, не Site Name/System Name/имени SR. Для ВКС строго VKS-,
+  для остальных шести категорий VAC- (ASCII-дефис, case-sensitive, outer trim).
+  Нецелевой = непустое имя без префикса + явно прочитанная пустая строка; нет поля,
+  JSON/чтения/контракта, null/конфликт/ошибка — отдельные серые группы, не empty.
+  Shared policy runtime/hostname-policy.js задаёт версию/префиксы/источники по
+  transport, eligibility берётся из общего каталога; UI не дублирует model lists.
+  Extron сохраняет direct empty и optional safe hostName observation из тех же
+  существующих reads. У ВКС сетевой источник пока не подтверждён: показывать
+  unconfirmed, не подменять site/system name. Для каждого кандидата используется
+  payload observation time либо явно ограниченный file-mtime fallback; сначала
+  последнее effective time, затем успех. Новая ошибка не прячется за старым успехом.
+  Equal-time конфликт неизвестен, дубли не умножают SR. SQL partial latest index,
+  compact TEMP scope и <=100 строк; без чтения event history/оригиналов/новой сети.
+  Семь независимых Host Name routes не входят в Equipment inventory route map;
+  filters/rings/table имеют общий denominator до status drilldown. file:// — только
+  сеансовый reference fallback. Никаких rename/DNS/vendor/write-команд.
 
 - Feature 068 / ADR-0072: offhours показывает applied source/cohort/calendar/period/
   domain и дополнительные metadata filters. Заголовок — количество текущей выборки,

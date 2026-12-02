@@ -18,6 +18,7 @@ from typing import Any
 from .workspace import WorkspaceError, _hex, _inspect_safe
 from .rf_calendar import CALENDAR_SOURCE, CALENDAR_VERSION, day_kind, period_bounds
 from . import polling_reports
+from . import hostname_audit
 
 VERSION = 1
 LABELS = {"users", "projects", "snapshots", "assets", "matchDecisions", "changeSets", "baselineAssignments",
@@ -196,6 +197,7 @@ class ReadModel:
         connection = self.store._parts_connection(workspace)
         connection.row_factory = sqlite3.Row
         connection.create_function("norm", 1, norm, deterministic=True)
+        hostname_audit.register_functions(connection)
         connection.execute("PRAGMA temp_store=FILE")
         return connection
 
@@ -229,6 +231,7 @@ class ReadModel:
         connection.execute("CREATE INDEX IF NOT EXISTS rm_idx_staged_device ON rm_staging(batch,device,stamp DESC,key) WHERE label='pollingResults'")
         connection.execute("CREATE INDEX IF NOT EXISTS rm_idx_polling_report_run ON rm_records(json_extract(payload,'$.runId'),stamp DESC,key) WHERE label='pollingReports'")
         connection.execute("CREATE INDEX IF NOT EXISTS rm_idx_polling_result_run ON rm_records(json_extract(payload,'$.runId'),stamp DESC,key) WHERE label='pollingResults'")
+        hostname_audit.init_indexes(connection)
         connection.execute("""CREATE INDEX IF NOT EXISTS rm_idx_event_scope ON rm_records(
             label,device,stamp DESC,key,ip,kind,validation,gap,known,anomaly) WHERE label GLOB 'events:*'""")
         for table in ("rm_records","rm_staging"):
@@ -960,6 +963,10 @@ class ReadModel:
         return {**result,**self.rows(c,row_query,detail_args,page,size)}
 
     def _view(self, c, name, filters, page, size):
+        if name in ("hostname","hostname-overview"):
+            scoped={**filters,"current":"yes"};scoped.pop("accounted",None)
+            sql,args=self.cte(c,scoped)
+            return hostname_audit.view(c,sql,args,filters,page,size,name=="hostname-overview")
         if name == "polling-report":
             return polling_reports.view(c, filters, page, size)
         if name=="offhours":

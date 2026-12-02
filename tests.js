@@ -27,6 +27,9 @@
   const timelineExpected = global.MvpSphereSRTimelineExpectations;
   const baselineExpected = global.MvpSphereSRBaselineExpectations;
   const tests = [];
+  if(typeof require==="function")test("Host Name: строгие префиксы, сетевой источник, последний JSON и отдельные маршруты",async()=>{
+    await require("./scripts/test-hostname-audit").run();
+  });
   if(typeof require==="function")test("ВКС Учёт: общий итог доменов отделён от выборки, подписи и XLSX согласованы",async()=>{
     await require("./scripts/test-offhours-domains").run();
   });

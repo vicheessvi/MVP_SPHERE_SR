@@ -262,12 +262,13 @@ class ServerTests(unittest.TestCase):
 
     def test_local_worker_assets_are_served_with_same_origin_policy(self) -> None:
         cookie, _csrf = self.harness.session(unlock=False)
-        for path in ("/runtime/log-scan-worker.js", "/runtime/log-scan-client.js"):
+        for path,marker in (("/runtime/log-scan-worker.js",b"scan"),("/runtime/log-scan-client.js",b"scan"),
+                            ("/runtime/hostname-policy.js",b"HOSTNAME_POLICY"),("/runtime/hostname-audit.js",b"HOSTNAME_AUDIT")):
             with self.subTest(path=path):
                 status, headers, body = self.harness.request("GET", path, headers={"Cookie": cookie})
                 self.assertEqual(status, 200)
                 self.assertIn("worker-src 'self'", headers["content-security-policy"])
-                self.assertIn(b"scan", body)
+                self.assertIn(marker, body)
 
     def test_job_plan_rejects_both_outputs_disabled(self) -> None:
         cookie, csrf = self.harness.session()

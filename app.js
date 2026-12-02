@@ -55,6 +55,7 @@
   if (!PRODUCT_CATALOG) throw new Error("Каталог продукта не загружен");
   const CREDENTIAL_POOL = global.MVP_CREDENTIAL_POOL || (typeof module === "object" && module.exports ? require("./runtime/credential-pool") : null);
   const POLLING_REPORT = global.MVP_POLLING_REPORT || (typeof module === "object" && module.exports ? require("./runtime/polling-report") : null);
+  const HOSTNAME_AUDIT = global.MVP_HOSTNAME_AUDIT || (typeof require === "function" ? require("./runtime/hostname-audit") : null);
   if (!CREDENTIAL_POOL) throw new Error("Модуль проверки учётных данных не загружен");
   const TE_LOG_EVENTS = global.MVP_HUAWEI_TE_LOG_EVENTS || (typeof module === "object" && module.exports ? require("./runtime/huawei-te-log-events") : null);
   if (!TE_LOG_EVENTS) throw new Error("Модуль анализа логов Huawei TE не загружен");
@@ -1523,6 +1524,8 @@
       webInterface: getCaseInsensitive(payload, "webInterface") ?? null,
       webBlocks: getCaseInsensitive(payload, "webBlocks") ?? null
     };
+    const hostObservation=HOSTNAME_AUDIT?.lookup(payload,["hostName"]);
+    if(hostObservation?.present||hostObservation?.conflict)projected.hostName=HOSTNAME_AUDIT.canonicalProjection(hostObservation.conflict?null:hostObservation.value);
     const observedModel = auditModelToken(getCaseInsensitive(getCaseInsensitive(projected.webBlocks, "Device Info"), "Model"));
     const boxModelExact = (projected.adapterKey === "vcs/huawei/box310" && observedModel === "box310")
       || (projected.adapterKey === "vcs/huawei/box610" && observedModel === "box610");
@@ -6539,23 +6542,28 @@
     const route = MODULE_CATALOG.some((item) => item.route === requestedRoute) ? requestedRoute : "dashboard";
     return Object.freeze({
       route,
-      equipmentExpanded: input.equipmentExpanded === true
+      equipmentExpanded: input.equipmentExpanded === true,
+      hostnameExpanded: input.hostnameExpanded === true
     });
   }
 
   function reduceNavigationState(current, action = {}) {
     const state = createNavigationState(current);
     if (action.type === "toggle_equipment") {
-      return createNavigationState({ route: state.route, equipmentExpanded: !state.equipmentExpanded });
+      return createNavigationState({ route: state.route, equipmentExpanded: !state.equipmentExpanded,hostnameExpanded:state.hostnameExpanded });
+    }
+    if(action.type==="toggle_hostname"){
+      return createNavigationState({route:state.hostnameExpanded?state.route:"hostname-control",equipmentExpanded:state.equipmentExpanded,hostnameExpanded:!state.hostnameExpanded});
     }
     if (action.type === "navigate") {
-      return createNavigationState({ route: action.route, equipmentExpanded: state.equipmentExpanded });
+      return createNavigationState({ route: action.route, equipmentExpanded: state.equipmentExpanded,hostnameExpanded:state.hostnameExpanded });
     }
     return state;
   }
 
   function resolveNavigationAction(target) {
     if (!target || typeof target.closest !== "function") return null;
+    if(target.closest("[data-hostname-toggle]"))return Object.freeze({type:"toggle_hostname"});
     if (target.closest("[data-equipment-toggle]")) return Object.freeze({ type: "toggle_equipment" });
     const routeButton = target.closest("[data-route]");
     if (!routeButton) return null;
@@ -6565,9 +6573,9 @@
   function renderEquipmentNavigationGroup(item, navigationState) {
     const navigation = createNavigationState(navigationState);
     const childActive = item.children.some((child) => child.route === navigation.route);
-    const expanded = navigation.equipmentExpanded;
+    const hostname=item.route==="hostname-control",expanded = hostname?navigation.hostnameExpanded:navigation.equipmentExpanded;
     const childrenId = `nav-children-${item.route}`;
-    return `<div class="nav-group"><button class="nav-button nav-parent${childActive || navigation.route === item.route ? " active" : ""}" type="button" data-equipment-toggle aria-expanded="${expanded}" aria-controls="${childrenId}"><span>${escapeHtml(item.title)}</span><span aria-hidden="true">${expanded ? "▾" : "▸"}</span></button><div id="${childrenId}" class="nav-children${expanded ? "" : " hidden"}"${expanded ? "" : " hidden"}>${item.children.map((child) => `<button class="nav-button nav-child${navigation.route === child.route ? " active" : ""}" type="button" data-route="${child.route}">${escapeHtml(child.title)}</button>`).join("")}</div></div>`;
+    return `<div class="nav-group"><button class="nav-button nav-parent${childActive || navigation.route === item.route ? " active" : ""}" type="button" ${hostname?"data-hostname-toggle":"data-equipment-toggle"} aria-expanded="${expanded}" aria-controls="${childrenId}"><span>${escapeHtml(item.title)}</span><span aria-hidden="true">${expanded ? "▾" : "▸"}</span></button><div id="${childrenId}" class="nav-children${expanded ? "" : " hidden"}"${expanded ? "" : " hidden"}>${item.children.map((child) => `<button class="nav-button nav-child${navigation.route === child.route ? " active" : ""}" type="button" data-route="${child.route}">${escapeHtml(child.title)}</button>`).join("")}</div></div>`;
   }
 
   // ---------------------------------------------------------------------------
@@ -6881,6 +6889,7 @@
     managementTargetFeedback: null,
     lastOperation: null,
     equipmentExpanded: initialNavigationState.equipmentExpanded,
+    hostnameExpanded: initialNavigationState.hostnameExpanded,
     dashboardFilters: { period: "latest_run" },
     rebootFilters: { period: "all", logSilenceMinutes: "60" },
     rebootView: null,
@@ -6897,15 +6906,19 @@
     helpTopicId: null
   };
   const rebootAnalyticsCache = createRebootAnalyticsCache();
+  let hostnameManualState=null,hostnameManualRevision=0;
   let operationTimer=null,operationSequence=0,importProgressLastRender=0;
   const dbViews = global.MVP_DB_VIEWS?.createController?.({
-    request: dbRequest,
+    request: (action,data,options)=>!ui.dbMode&&["hostname","hostname-overview","facets"].includes(data?.name)?manualHostnameRequest(data):dbRequest(action,data,options),
     render,
     update: updateDatabasePanel,
     updateFilters: updateDatabaseFilters,
     logRuleset:LOG_ANALYSIS_RULESET,
+    hostnameRoutes:Object.fromEntries(MODULE_CATALOG.filter(item=>item.renderer==="hostname").map(item=>[item.category,item.route])),
+    hostnameLabels:Object.fromEntries(EQUIPMENT_CATEGORY_CATALOG.map(item=>[item.id,item.title])),
     sourceIdentity:()=>ui.adminAccess?.adminUnlocked===true&&ui.workspaceStatus?.status==="ready"?JSON.stringify([ui.workspaceStatus.workspaceId,ui.workspaceStatus.path]):null,
     reload: async()=>{
+      if(!ui.dbMode){prepareManualHostname(true);render();return;}
       try {
         await activateDatabase();
         if(!ui.inventoryBusy&&!ui.logImportBusy)ui.dbPendingWrite=null;
@@ -7021,17 +7034,55 @@
       body:JSON.stringify({...data,action,workspace:ui.workspaceStatus?.workspaceId}),operationLabel:action==="view"&&data.name==="facets"?"Загрузка списков фильтров SR":labels[action]||"Операция рабочей базы",...options });
   }
 
+  function prepareManualHostname(force=false){
+    if(force||hostnameManualState!==state||!String(dbViews.revision||"").startsWith("session:")){hostnameManualState=state;hostnameManualRevision+=1;dbViews.setRevision({revision:"session:"+hostnameManualRevision,manual:true});}
+  }
+  function isHostnameRoute(){return ["hostname","hostname-overview"].includes(MODULE_CATALOG.find(item=>item.route===ui.route)?.renderer);}
+  function manualHostnameDevices(filters={}){
+    const locations=new Map(state.locations.map(item=>[item.id,item]));
+    return state.inventoryDevices.filter(device=>{
+      if(device.inCurrentSr===false||!EQUIPMENT_CATEGORY_IDS.includes(device.category))return false;
+      const location=locations.get(device.locationId)||{},value=(key)=>key==="domain"?normalizeText(device.domain):key==="category"?device.category:key==="manufacturer"?normalizeManufacturer(device.manufacturerRaw||device.manufacturerNormalized):key==="model"?normalizeText(device.modelRaw):key==="locationId"?normalizeText(device.locationId):normalizeText(location.address);
+      if(["domain","category","manufacturer","model","locationId","address"].some(key=>filters[key]&&value(key)!==normalizeText(filters[key])))return false;
+      if(filters.vip&&Boolean(device.deviceVip||location.vip)!==(filters.vip==="yes"))return false;
+      const haystack=[device.nameRaw,device.ipRaw,device.ipNormalized,device.manufacturerRaw,device.modelRaw,device.domain,device.macRaw,device.macNormalized,device.serialNumber,device.inventoryNumber,location.name,location.address].map(normalizeText).join(" ");
+      return !filters.search||haystack.includes(normalizeText(filters.search));
+    });
+  }
+  async function manualHostnameRequest(query){
+    const filters={...query.filters,current:"yes"};delete filters.accounted;
+    if(query.name==="facets"){
+      const base={...(filters.scopeCategory?{category:filters.scopeCategory}:{}),...(filters.search?{search:filters.search}:{}),...(filters.vip?{vip:filters.vip}:{})},selected={},result={};
+      const locations=new Map(state.locations.map(item=>[item.id,item]));
+      for(const [key,list]of [["domain","domains"],["category","categories"],["manufacturer","manufacturers"],["model","models"],["locationId","locations"],["address","addresses"]]){
+        const values=new Map();
+        for(const device of manualHostnameDevices(base)){
+          const location=locations.get(device.locationId)||{},raw=key==="domain"?device.domain:key==="category"?device.category:key==="manufacturer"?device.manufacturerRaw||device.manufacturerNormalized:key==="model"?device.modelRaw:key==="locationId"?device.locationId:location.address;
+          const value=key==="manufacturer"?normalizeManufacturer(raw):normalizeText(raw);if(!value)continue;
+          values.set(value,{value,label:key==="locationId"?location.name||raw:String(raw),...(key==="locationId"?{address:location.address||""}:{})});
+        }
+        result[list]=[...values.values()].sort((a,b)=>a.label.localeCompare(b.label,"ru"));
+        const chosen=key==="manufacturer"?normalizeManufacturer(filters[key]):normalizeText(filters[key]);if(chosen&&values.has(chosen)){selected[key]=chosen;base[key]=chosen;}
+      }
+      return {...result,selected};
+    }
+    await new Promise(resolve=>global.setTimeout(resolve,0));
+    const result=HOSTNAME_AUDIT.buildView(manualHostnameDevices(filters),state.pollingResults,state.locations,resolvePollingCapability,filters,query.page,query.size,query.name==="hostname-overview");
+    return {...result,revision:query.revision,page:query.page,pageSize:query.size};
+  }
+
   function updateDatabasePanel() {
     const panel=app.querySelector?.("[data-db-panel]");
     if(!panel || typeof document.createElement!=="function")return false;
     let descriptor=MODULE_CATALOG.find((item)=>item.route===ui.route);
     if(ui.route==="upload" && ui.dbSourcesVisible)descriptor={route:"log-sources",renderer:"logs",title:"Метаданные импортированных логов",compact:true};
-    else if(!descriptor || !["dashboard","reboots","project-versions","firmware-versions","connection-errors","equipment","inventory"].includes(descriptor.renderer))return false;
+    else if(!descriptor || !["dashboard","reboots","project-versions","firmware-versions","connection-errors","equipment","inventory","hostname","hostname-overview"].includes(descriptor.renderer))return false;
     const template=document.createElement("template");
-    template.innerHTML=dbViews.render({...descriptor,category:INVENTORY_ROUTE[descriptor.route]?.category});
+    template.innerHTML=dbViews.render({...descriptor,category:descriptor.category||INVENTORY_ROUTE[descriptor.route]?.category});
     const next=template.content.querySelector("[data-db-panel]");
     if(!next)return false;
     panel.replaceWith(next);
+    if(descriptor.renderer==="hostname")updateDatabaseFilters(template.innerHTML);
     return true;
   }
 
@@ -7967,8 +8018,12 @@
       return '<section class="db-section db-empty"><h1>Данные рабочей базы защищены</h1><p>Войдите в локальный доступ в модуле загрузки. После входа сохранённая база подключится автоматически.</p><button class="button primary" type="button" data-route="upload">Войти и подключить базу</button></section>';
     }
     if (ui.dbPrepare && !["reference","planned"].includes(descriptor.renderer)) return `<header class="page-header"><h1>Подготовка базы</h1></header><section class="card db-preparation" role="status"><h2>Создаём быстрые индексы</h2><p>Исходные файлы не перечитываются. После этого рабочие экраны будут получать страницы и сводки прямо из SQLite. Справочник доступен уже сейчас.</p><progress max="${Math.max(1,ui.dbPrepare.total)}" value="${ui.dbPrepare.processed}"></progress><p>${ui.dbPrepare.processed} из ${ui.dbPrepare.total || "…"} порций. Если браузер закроется, подготовку можно продолжить.</p></section>`;
-    if (ui.dbMode && ["dashboard","reboots","project-versions","firmware-versions","connection-errors","equipment","inventory"].includes(descriptor.renderer)) {
-      return dbViews.render({ ...descriptor, category: INVENTORY_ROUTE[descriptor.route]?.category });
+    if (ui.dbMode && ["dashboard","reboots","project-versions","firmware-versions","connection-errors","equipment","inventory","hostname","hostname-overview"].includes(descriptor.renderer)) {
+      return dbViews.render({ ...descriptor, category: descriptor.category||INVENTORY_ROUTE[descriptor.route]?.category });
+    }
+    if(["hostname","hostname-overview"].includes(descriptor.renderer)){
+      if(!HOSTNAME_AUDIT||!dbViews)return '<section class="card warning-panel"><h1>Нужно обновить модуль Host Name</h1><p>Обновите проект целиком; исходные данные не изменены.</p></section>';
+      prepareManualHostname();return dbViews.render({...descriptor,category:descriptor.category});
     }
     if(ui.dbMode && !(descriptor.renderer==="upload"&&ui.dbSourcesVisible))dbViews.deactivate();
     if (ui.dbMode && descriptor.renderer==="upload" && ui.dbOperationalRevision!==dbViews.revision) {
@@ -9258,7 +9313,7 @@
       try{await activateDatabase();await loadOperationalContext();}catch{setMessage("Не удалось подтвердить рабочую базу. Проверьте выбранную папку.","error");render();}
       return;
     }
-    if (ui.dbMode && dbViews.handleClick(event.target)) return;
+    if ((ui.dbMode||isHostnameRoute()) && dbViews?.handleClick(event.target)) return;
     if (event.target.closest("[data-admin-lock]")) {
       try {
         await runtimeRequest("/api/admin/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
@@ -9338,10 +9393,11 @@
       return;
     }
     const navigationAction = resolveNavigationAction(event.target);
-    if (navigationAction?.type === "toggle_equipment") {
+    if (["toggle_equipment","toggle_hostname"].includes(navigationAction?.type)) {
       const navigation = reduceNavigationState(ui, navigationAction);
       ui.route = navigation.route;
       ui.equipmentExpanded = navigation.equipmentExpanded;
+      ui.hostnameExpanded = navigation.hostnameExpanded;
       render();
       return;
     }
@@ -9613,6 +9669,7 @@
       ui.route = navigation.route;
       if (ui.route === "reboots" && previousRoute !== "reboots") ui.rebootView = null;
       ui.equipmentExpanded = navigation.equipmentExpanded;
+      ui.hostnameExpanded = navigation.hostnameExpanded;
       if (ui.route === "reference") {
         ui.helpQuery = "";
         ui.helpTopicId = null;
@@ -9855,7 +9912,7 @@
     const reportForm=event.target.closest("[data-report-filters]");
     if(reportForm){event.preventDefault();pollingReports?.handleSubmit(reportForm);return;}
     const dbForm = event.target.closest("[data-db-filters]");
-    if (ui.dbMode && dbForm) { event.preventDefault(); dbViews.handleSubmit(dbForm); return; }
+    if ((ui.dbMode||isHostnameRoute()) && dbForm) { event.preventDefault(); dbViews.handleSubmit(dbForm); return; }
     const adminForm = event.target.closest("[data-admin-access-form]");
     if (adminForm) {
       event.preventDefault();
@@ -10644,7 +10701,7 @@
     }
     if(pollingReports?.handleChange(event.target))return;
     const dbFilterForm=event.target.closest("[data-db-filters]");
-    if(ui.dbMode&&dbFilterForm){dbViews.handleChange(event.target,dbFilterForm);return;}
+    if((ui.dbMode||isHostnameRoute())&&dbFilterForm){dbViews.handleChange(event.target,dbFilterForm);return;}
     const pollingPlanForm = event.target.closest("[data-polling-plan-form]");
     if (pollingPlanForm && ui.managementTargetBusy) { render(); return; }
     if(pollingPlanForm&&POLLING_WRITE_FIELDS.includes(event.target.name)){
@@ -10777,7 +10834,7 @@
 
   function handleInput(event) {
     const dbFilterForm=event.target.closest("[data-db-filters]");
-    if(ui.dbMode&&dbFilterForm&&event.target.tagName==="INPUT"&&event.target.type!=="checkbox"){
+    if((ui.dbMode||isHostnameRoute())&&dbFilterForm&&event.target.tagName==="INPUT"&&event.target.type!=="checkbox"){
       dbViews.handleChange(event.target,dbFilterForm);return;
     }
     const pollingPlanForm = event.target.closest("[data-polling-plan-form]");

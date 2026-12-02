@@ -7,6 +7,28 @@ from mvp_runtime.adapters.extron import build_web_blocks, extract_resource_uris,
 
 
 class ExtronTests(unittest.TestCase):
+    def test_explicit_empty_hostname_is_not_replaced_by_fallback(self) -> None:
+        blocks=build_web_blocks({"hostName":"","allLan":{"hostname":"VAC-FALLBACK"}},"192.0.2.10")
+        self.assertEqual(blocks["LAN Settings"]["Host Name"],"")
+        self.assertEqual(blocks["Device Info"]["Host Name"],"")
+
+    def test_hostname_observation_uses_existing_reads_only(self) -> None:
+        serial_uri="/QUJDREVGR0hJSktMTU5PUA==";host_uri="/aG9zdG5hbWUtc3ludGhldGlj"
+        for host_status in (200,503):
+            calls=[]
+            def request(options):
+                path=options["path"];calls.append(path)
+                if path=="/www/index.html":return {"status_code":401,"headers":[],"body":""}
+                if path.startswith("/api/login"):return {"status_code":200,"headers":[("Set-Cookie","NortxeSession=synthetic-cookie")],"body":""}
+                if path=="/www/main.js":return {"status_code":200,"headers":[],"body":f"serialNumber: '{serial_uri}'; hostName: '{host_uri}'; this.unitInfo"}
+                if path.endswith(serial_uri):return {"status_code":200,"headers":[],"body":json.dumps({"value":"SYNTHETIC"})}
+                return {"status_code":host_status,"headers":[],"body":json.dumps({"value":""})}
+            result=poll_extron_device({"ip":"192.0.2.10"},[{"username":"synthetic-user","password":"synthetic-only"}],{"request":request,"now":lambda:1_700_000_000.0})
+            self.assertTrue(result["ok"]);self.assertEqual(len(calls),5)
+            self.assertEqual(result["hostName"]["meaning"],"network_hostname")
+            self.assertEqual(result["hostName"]["status"],"empty" if host_status==200 else "unavailable")
+            self.assertEqual(result["hostName"]["value"],"" if host_status==200 else None)
+
     def test_resource_discovery_requires_unambiguous_safe_uris(self) -> None:
         one = "/QUJDREVGR0hJSktMTU5PUA=="
         two = "/YWJjZGVmZ2hpamtsbW5vcA=="

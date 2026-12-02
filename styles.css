@@ -367,6 +367,8 @@ meter {
   align-items: center;
   justify-content: space-between;
 }
+.nav-group, .nav-parent > span:first-child { min-width: 0; }
+.nav-parent > span:first-child { overflow-wrap: anywhere; }
 
 .nav-children {
   display: grid;
@@ -1963,6 +1965,8 @@ table .mono {
   .nav-list {
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   }
+  .nav-group { grid-column: 1 / -1; }
+  .nav-group .nav-children { grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); }
 
   .stats-grid,
   .card-grid,
@@ -2124,4 +2128,26 @@ table .mono {
 .report-progress { padding: .9rem 1rem; border-radius: 9px; color: #1e655b; background: #e9f5f2; font-variant-numeric: tabular-nums; }
 .report-journal { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; padding: .8rem 0; font-size: .9rem; color: #415b65; }
 .report-note { font-size: .85rem; line-height: 1.6; color: #61737b; border-left: 3px solid #bdcdd2; padding-left: .9rem; }
+.hostname-intro {background:linear-gradient(115deg,#f3f8fc,#eef8f3);border-color:#cfdfdf}
+.hostname-intro h2 {margin:8px 0 15px;letter-spacing:-.03em}.hostname-intro p {line-height:1.6;color:#4c6a77;font-size:.84rem}
+.hostname-rule {padding:10px 13px;border-left:3px solid #72a58e;background:#ffffffa8;border-radius:4px 9px 9px 4px;overflow-wrap:anywhere}
+.hostname-rings {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.hostname-rings .db-ring-card {min-width:0}
+.hostname-rings .db-ring-card[aria-pressed="true"] {border-color:#6e9aaf;box-shadow:0 0 0 2px #6e9aaf20;background:#f8fcff}
+.hostname-summary {margin:18px 0}.hostname-category-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:16px}
+.hostname-category-card {display:grid;grid-template-columns:1fr auto;gap:12px;padding:22px;border:1px solid #d5e2e8;border-radius:14px;background:linear-gradient(135deg,#fff,#f2f7fa);color:#284f61;text-align:left;cursor:pointer;min-width:0;box-shadow:0 5px 16px #2b5b6908}
+.hostname-category-card>span {font-weight:650;line-height:1.5}.hostname-category-card>b {font-size:2rem;font-variant-numeric:tabular-nums}.hostname-category-card>small {grid-column:1/-1;color:#667e8a;line-height:1.5}.hostname-category-card>code {width:fit-content;padding:4px 8px;border-radius:6px;background:#e4f0e9;color:#2e6a51}
+.hostname-category-card:hover {border-color:#6faaa0;box-shadow:0 8px 20px #2b5b6914}.hostname-category-card:focus-visible {outline:3px solid #4e74df;outline-offset:3px}
+.hostname-causes h3 {margin:0;color:#405c6b}.hostname-causes p {color:#73818a;font-size:.8rem;line-height:1.6}
+.hostname-cause-grid,.hostname-grey-groups {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.hostname-cause-grid button,.hostname-grey-groups button {display:flex;align-items:center;justify-content:space-between;gap:15px;border:1px solid #e2d4c6;border-radius:10px;padding:14px 17px;background:#fff8ee;color:#895b31;cursor:pointer;text-align:left;font-size:.84rem}
+.hostname-grey-groups button {border-color:#dbe1e6;background:#f2f5f7;color:#627480}.hostname-cause-grid b,.hostname-grey-groups b {font-size:1.4rem;font-variant-numeric:tabular-nums}
+.hostname-cause-grid button[aria-pressed="true"],.hostname-grey-groups button[aria-pressed="true"] {box-shadow:0 0 0 2px #7599ac30;border-color:#7599ac}
+.hostname-badge {display:inline-block;padding:6px 9px;border-radius:7px;font-size:.73rem;font-weight:650;line-height:1.45;background:#edf1f4;color:#60717d}
+.hostname-correct {background:#e2f3e8;color:#277353}.hostname-prefix_missing,.hostname-missing {background:#fff0df;color:#9b6030}
+.hostname-value {white-space:pre-wrap;overflow-wrap:anywhere;color:#294f61}.hostname-empty {color:#a76f34}.hostname-provenance {overflow-wrap:anywhere}
+.hostname-table .db-table {max-width:100%;overflow:auto}.hostname-table table {min-width:1180px}.hostname-table td {max-width:320px;overflow-wrap:anywhere}
+.db-hostname-group-filter {min-width:210px}
+@media(max-width:1100px){.hostname-rings {grid-template-columns:1fr}.hostname-rings .db-ring {width:95px;height:95px;flex-basis:95px}}
+@media(max-width:600px){.hostname-cause-grid,.hostname-grey-groups {grid-template-columns:1fr}.hostname-category-card {padding:18px}.hostname-intro {padding:18px}}
+@media(max-width:700px){.db-hero>div:first-child {flex-basis:auto}}
 @media(max-width:600px) { .report-search { grid-column: auto; } .report-counts { gap: .4rem; } .report-count { padding: .55rem .65rem; flex: 1 1 45%; } }

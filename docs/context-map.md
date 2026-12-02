@@ -1,5 +1,25 @@
 # Карта контекста
 
+## Feature 069 — сетевой Host Name и строгие префиксы
+
+- `specs/069-hostname-prefix-control/`, ADR-0073: семь категорий текущей SR,
+  latest JSON, VAC-/VKS-, отдельные неподтверждённые/неохваченные контрактом.
+- `runtime/hostname-policy.js`: единая versioned JSON policy для JS/Python.
+  `hostname-audit.js`/`mvp_runtime/hostname_audit.py`: approved sources, explicit
+  empty, acquisition/file basis, conflicts и parity; VCS Site/System Name запрещены.
+- `adapters/extron.py`: сохранение direct empty и safe hostName observation из
+  уже выполняемых reads, без расширения сети/transport. Legacy approved paths
+  остаются доступны; отсутствие поля не означает пустую строку.
+- `read_model.py`: narrow partial latest index, SQL `hostname`/`hostname-overview`,
+  compact current-SR scope, агрегаты и страницы <=100, без событийной истории.
+- `product-catalog.js`/`app.js`: independent nav group, семь routes, сохранённый
+  category binding, Equipment-only inventory map и file:// reference fallback.
+  `db-views.js`/`styles.css`: metadata filters, три кольца, две причины, серые группы,
+  таблица с источником/временем и адаптивная компоновка.
+- Проверки: `test_hostname_audit.py`, `scripts/test-hostname-audit.js`,
+  `scripts/check-hostname-ui.py` (real loopback/browser + file://, только synthetic).
+  `--scale --events 1000000`: 26k latest records, EXPLAIN/fingerprint/response bounds.
+
 ## Feature 068 — применяемые фильтры и итоги доменов ВКС Учёт
 
 - `specs/068-offhours-domain-summary/`, ADR-0072: source/период/домен видны в applied

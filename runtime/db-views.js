@@ -1,5 +1,6 @@
 (function (root) {
   "use strict";
+  const HOSTNAME=root.MVP_HOSTNAME_AUDIT||(typeof require==="function"?require("./hostname-audit"):null);
   const KIND_LABELS = { confirmed_reboot: "Перезагрузки", power_off: "Штатные выключения",
     suspected_power_loss: "Предполагаемые паузы", unknown_start: "Причина запуска неизвестна", start_after_shutdown: "Запуски после выключения" };
   const OFFHOURS_LABELS={none:"Выключения не зафиксированы",once:"Одно штатное выключение",repeated:"Два и более штатных выключения",suspected:"Только предполагаемые паузы",unknown:"Терминалы ВКС в статусе «Учёт», не отвечающие условиям фильтров"};
@@ -55,12 +56,14 @@
         const state=stateFor(current.route);
         if(facetKey(current,state.draftFilters||state.filters)!==key)return;
         if(entry.data){
+          const previous=JSON.stringify(state.filters),draft=!!state.draftFilters;
           if(state.draftFilters)state.draftFilters=normalizeFilters(state.draftFilters,entry.data);
           else state.filters=normalizeFilters(state.filters,entry.data);
           facetCache.set(facetKey(current,state.draftFilters||state.filters),entry);
+          if(current.renderer==="hostname"&&!draft&&previous!==JSON.stringify(state.filters)){options.render();return;}
         }
         let updated=false;
-        try{updated=options.updateFilters?.(filters(state,current.renderer==="reboots",current.renderer==="inventory",entry))===true;}catch{/* Keep a successful database response even if partial DOM update fails. */}
+        try{updated=options.updateFilters?.(filters(state,current.renderer==="reboots",current.renderer==="inventory"||current.renderer==="hostname",entry,current.renderer==="hostname"))===true;}catch{/* Keep a successful database response even if partial DOM update fails. */}
         if(!updated)options.render();
       };
       const timer=entry.controller?setTimeout(()=>{entry.timedOut=true;entry.controller.abort();},options.facetTimeoutMs||10000):null;
@@ -82,7 +85,7 @@
           const code=error?.name==="AbortError"?(entry.timedOut?"metadata_timeout":"metadata_cancelled"):Object.prototype.hasOwnProperty.call(reasons,error?.safeCode)?error.safeCode:"metadata_read_failed";
           entry.code=code;entry.conflict=["workspace_revision_conflict","db_preparation_required"].includes(code);
           const http=Number.isInteger(error?.status)&&error.status>=100&&error.status<=599?" · HTTP "+error.status:"";
-          entry.error=(code==="metadata_timeout"?"Превышено время ожидания списков":code==="metadata_cancelled"?"Запрос списков был отменён — повторите загрузку":reasons[code]||"Не удалось загрузить списки")+". Код: "+code+http+". Поиск и период остаются доступны.";
+          entry.error=(code==="metadata_timeout"?"Превышено время ожидания списков":code==="metadata_cancelled"?"Запрос списков был отменён — повторите загрузку":reasons[code]||"Не удалось загрузить списки")+". Код: "+code+http+(descriptor.renderer==="hostname"?". Поиск остаётся доступен.":". Поиск и период остаются доступны.");
           return null;
         })
         .then((data)=>{
@@ -164,7 +167,7 @@
       const fraction = total ? Math.min(100, Math.max(0, Number(count || 0) / total * 100)) : 0;
       return `<button type="button" class="db-ring-card" ${attrs}><span class="db-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" fill="none" stroke="#e4eaf3" stroke-width="9"/><circle cx="50" cy="50" r="42" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(fraction*2.639).toFixed(2)} 264" transform="rotate(-90 50 50)"/></svg><span><b>${number(count)}</b><small>из ${number(total)}</small></span></span><span><strong>${escape(title)}</strong><small>${fraction.toFixed(1)}% выбранных устройств</small></span></button>`;
     }
-    function filters(state, events, inventory=false, facets={}) {
+    function filters(state, events, inventory=false, facets={},hostname=false) {
       const f = state.draftFilters||state.filters, data=facets.data;
       const outside=events&&state.offhours;
       const select=(name,items,fallback="")=>`<select name="${name}" title="${escape(items.find(([value])=>value===(f[name]||fallback))?.[1]||"")}">${items.map(([value,label])=>`<option value="${value}"${(f[name]||fallback)===value?" selected":""}>${label}</option>`).join("")}</select>`;
@@ -178,6 +181,7 @@
         <label><span>Модель</span>${choices("model","models","Все модели")}</label>
         </div>
         <label><span>VIP</span><select name="vip"><option value="">Все</option><option value="yes"${f.vip === "yes" ? " selected" : ""}>VIP</option><option value="no"${f.vip === "no" ? " selected" : ""}>Не VIP</option></select></label>
+        ${hostname?`<label class="db-hostname-group-filter"><span>Оценка Host Name</span><select name="hostnameGroup"><option value="all"${!f.hostnameGroup||f.hostnameGroup==="all"?" selected":""}>Все устройства</option>${Object.entries({...HOSTNAME?.LABELS,non_target:"Нецелевой Host Name"}).filter(([key])=>(cache.get(activeKey)?.hostname?.counts?.[key]||0)>0||f.hostnameGroup===key).map(([key,label])=>`<option value="${key}"${f.hostnameGroup===key?" selected":""}>${escape(label)}</option>`).join("")}</select></label>`:""}
         ${events ? `${outside?'<label><span>Источник и статус SR</span><span class="db-fixed-filter">Журналы ВКС · Учёт</span></label>':`<label><span>Источник событий</span><select name="source">${[["logs","Журналы ВКС"],["json","JSON: Date − Uptime"],["all","Все источники"]].map(([v,t])=>`<option value="${v}"${(f.source||"logs")===v?" selected":""}>${t}</option>`).join("")}</select></label>`}
         <label><span>Период событий</span><select name="period">${(outside?[["2m","Последние 2 месяца"],["today","Сегодня"],["7d","7 дней"],["30d","30 дней"],["custom","По датам"]]:[["all","Вся история"],["today","Сегодня"],["7d","7 дней"],["30d","30 дней"],["custom","По датам"]]).map(([v,t])=>`<option value="${v}"${f.period===v?" selected":""}>${t}</option>`).join("")}</select></label>
         <label><span>Дата от</span><input name="dateFrom" type="date" value="${escape(f.dateFrom)}"></label>
@@ -192,7 +196,7 @@
         <details class="db-advanced"><summary>Локация, адрес и дополнительные условия</summary><div>
           <label><span>Наименование локации</span>${choices("locationId","locations","Все локации")}</label>
           <label><span>Адрес локации</span>${choices("address","addresses","Все адреса")}</label>
-          ${inventory?`<label><span>Область SR</span>${select("current",[["yes","Актуальная SR"],["no","Исторические устройства"],["all","Вся история"]],"yes")}</label>
+          ${inventory&&!hostname?`<label><span>Область SR</span>${select("current",[["yes","Актуальная SR"],["no","Исторические устройства"],["all","Вся история"]],"yes")}</label>
           <label><span>Результат опроса</span>${select("status",[["","Все"],["never","Не опрашивалось"],["success","Успешно"],["authorization_error","Ошибка авторизации"],["network_unreachable","Недоступно по сети"],["processing_error","Ошибка обработки"],["unmatched","Не сопоставлено"]])}</label>
           <label><span>Доступность по сети</span>${select("ping",[["","Все"],["ok","Доступно"],["failed","Нет ответа"],["unknown","Нет данных"]])}</label>
           <label><span>Изменения</span>${select("changed",[["","Все"],["yes","Есть изменения"],["no","Без изменений"]])}</label>
@@ -289,6 +293,27 @@
         const element=`<circle cx="50" cy="50" r="42" fill="none" stroke="${colors[index]}" stroke-width="10" stroke-dasharray="${angle} 264" stroke-dashoffset="-${offset}" transform="rotate(-90 50 50)"/>`;offset+=angle;return element;}).join("");
       return `<section class="db-section db-duration"><div><p class="eyebrow">Завершённые интервалы · не текущее состояние</p><h2>Длительность выключения и пауз</h2><div class="db-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" fill="none" stroke="#e4eaf3" stroke-width="10"/>${circles}</svg><span><b>${number(data.denominator)}</b><small>100% фильтра</small></span></div></div><div class="db-duration-items">${labels.map((label,index)=>`<button type="button" data-db-duration="${index}"><span>${label}</span><b>${number(counts.get(index))}</b></button>`).join("")}</div></section>`;
     }
+    function hostnameView(state,data,descriptor){
+      if(!data)return skeleton();
+      if(!HOSTNAME)return '<section class="db-empty"><h2>Обновите модуль Host Name</h2><p>Загрузите проект целиком. Исходные данные не изменены.</p></section>';
+      const counts=data.counts||{},total=data.denominator||0,group=state.filters.hostnameGroup||"all",labels={...HOSTNAME.LABELS,all:"Все устройства",non_target:"Нецелевой Host Name"},categoryLabels=options.hostnameLabels||CATEGORY_LABELS;
+      const rule=`<p class="hostname-rule">Правило: <b>${escape(data.ruleVersion)}</b> · ${data.caseSensitive?"строгий регистр":"без учёта регистра"}. Проверяется только начало значения с ASCII-дефисом, не DNS-доступность и не остальная часть имени.</p>`;
+      if(descriptor.renderer==="hostname-overview")return `<section class="db-section hostname-intro"><p class="eyebrow">Текущая выгрузка SR · последний JSON · только сетевое имя</p><h2>Контроль префиксов по типам устройств</h2><div class="db-stat-grid hostname-summary">${[["Количество оборудования",total],["Корректный Host Name",counts.correct],["Нецелевой Host Name",counts.non_target]].map(([label,count])=>`<article><span>${label}</span><b>${number(count)}</b></article>`).join("")}</div>${rule}<p>Выберите подраздел. Все устройства остаются в перечне, включая отсутствие JSON и контракта. Site Name/System Name ВКС не считаются сетевым Host Name.</p></section><div class="hostname-category-grid">${(data.categories||[]).map(item=>`<button type="button" class="hostname-category-card" data-route="${escape(options.hostnameRoutes?.[item.category]||"hostname-control")}"><span>${escape(categoryLabels[item.category]||item.category)}</span><b>${number(item.total)}</b><code>${escape(item.requiredPrefix)}</code><small>Корректных: ${number(item.counts.correct)} · нецелевых: ${number(item.counts.non_target)}</small><small>Без подтверждённой оценки: ${number(item.counts.unconfirmed+item.counts.not_supported)}</small></button>`).join("")}</div>`;
+      const expected=(data.categories||[]).find(item=>item.category===descriptor.category)?.requiredPrefix||"—";
+      const attrs=value=>`data-db-hostname-group="${value}" aria-pressed="${group===value}"`;
+      const rings=`<div class="hostname-rings">${ring("Количество оборудования",total,total,"#397fa2",attrs("all"))}${ring("Корректный Host Name",counts.correct,total,"#279b79",attrs("correct"))}${ring("Нецелевой Host Name",counts.non_target,total,"#ce7855",attrs("non_target"))}</div>`;
+      const causes=`<section class="db-section hostname-causes"><div class="db-section-title"><h3>Причины нецелевого Host Name</h3><span>${number(counts.prefix_missing)} + ${number(counts.missing)} = ${number(counts.non_target)}</span></div><div class="hostname-cause-grid">${[["prefix_missing","Префикс не проставлен"],["missing","Значение отсутствует"]].map(([value,label])=>`<button type="button" ${attrs(value)}><span>${label}</span><b>${number(counts[value])}</b></button>`).join("")}</div><div class="hostname-grey-groups">${[["unconfirmed","Нет подтверждённых данных"],["not_supported","Нет контракта опроса"]].map(([value,label])=>`<button type="button" ${attrs(value)}><span>${label}</span><b>${number(counts[value])}</b></button>`).join("")}</div><p>Серые группы не входят в корректные или нецелевые имена. Пустота подтверждается только явно прочитанной пустой строкой, а не отсутствием поля/файла.</p></section>`;
+      const rows=(data.rows||[]).map(row=>[
+        `<strong>${escape(row.name||"Без имени")}</strong><small>${escape(row.model)} · ${escape(row.manufacturer)}</small>`,
+        `<span class="mono">${escape(row.ip)}</span><small>${escape(row.mac||"—")}</small>`,
+        `${escape(row.domain||"Не указан")}<small>${escape(row.locationName||"—")}</small><small>${escape(row.address||"")}</small>`,
+        typeof row.value==="string"?(row.value.trim()?`<code class="hostname-value" title="${escape(JSON.stringify(row.value))}">${escape(row.value)}</code>`:'<span class="hostname-empty">Пустая строка</span>'):'<span class="muted">Не подтверждено</span>',
+        `<code>${escape(row.requiredPrefix)}</code>`,
+        `<span class="hostname-badge hostname-${escape(row.state)}">${escape(labels[row.state]||labels.unconfirmed)}</span><small>${escape(HOSTNAME.REASONS[row.code]||"Оценка не подтверждена.")}</small>`,
+        `${escape(String(row.at||"Нет времени").replace("T"," ").replace("Z"," UTC"))}<small>${row.timeBasis==="file_last_modified"?"Дата файла · ограниченное основание":row.timeBasis==="unavailable"?"Время не подтверждено":"Время наблюдения из JSON"}</small><small class="hostname-provenance">${escape(row.filename||"Нет JSON-опроса")}</small><small>${escape(row.source||"Источник имени не подтверждён")}</small>`
+      ]);
+      return `<section class="db-section hostname-intro"><p class="eyebrow">Последний актуальный JSON · без переименования устройств</p><h2>Требуемое начало: <code>${escape(expected)}</code></h2>${rule}<p>100% диаграмм — ${number(total)} устройств текущей SR после применённых фильтров. Сначала выбирается последний опрос, затем проверяется результат; старое успешное имя после новой ошибки не подставляется.</p></section>${rings}${causes}<section class="db-section hostname-table"><div class="db-section-title"><h2>${escape(labels[group]||labels.all)}</h2><span>В списке: ${number(data.total)}</span></div>${table(["Устройство","IP / MAC","Домен / локация","Host Name из JSON","Требуемый префикс","Оценка и причина","Наблюдение / источник"],rows)}${pager(state,data)}</section>`;
+    }
     function genericTable(data, state) {
       if (!data) return skeleton();
       if(state.table==="duration-rows")return table(["Устройство","Модель","IP","Локация","Адрес","Длительность, минут","Основание"],
@@ -321,7 +346,9 @@
       activeDescriptor = descriptor;
       const state = stateFor(descriptor.route);
       if (descriptor.category) state.filters.category = descriptor.category;
-      const facets=descriptor.compact?{}:ensureFacets(descriptor,state);
+      const hostname=["hostname","hostname-overview"].includes(descriptor.renderer);
+      if(hostname){state.filters.current="yes";delete state.filters.accounted;delete state.filters.period;delete state.filters.source;}
+      const facets=descriptor.compact||descriptor.renderer==="hostname-overview"?{}:ensureFacets(descriptor,state);
       const clock=state.offhours||["today","7d","30d"].includes(state.filters.period)?Math.floor(Date.now()/60000):0;
       const queryState={...state};delete queryState.draftFilters;delete queryState.applyingFilters;
       const key = JSON.stringify([revision,descriptor.route,queryState,clock]);
@@ -339,15 +366,16 @@
       if(state.table==="duration-rows")slices.push(state.drillLabel||"Выбран интервал");
       let content = "";
       if (descriptor.renderer === "reboots") content = eventView(state,data);
+      else if(hostname)content=hostnameView(state,data[routeView(descriptor,state)],descriptor);
       else if (data.dashboard) {
         const summary = data.dashboard;
         content = `<div class="db-stat-grid">${[["Оборудование",summary.devices],["JSON-опросы",summary.counts.pollingResults],["Логи",summary.counts.logRows],
           ["События ВКС",Object.entries(summary.counts).filter(([k])=>k.startsWith("events:")).reduce((n,[,v])=>n+v,0)]].map(([t,v])=>`<article><span>${t}</span><b>${number(v)}</b></article>`).join("")}</div><section class="db-section"><h2>Оборудование в актуальной SR</h2><div class="db-category-grid">${summary.categories.map((row)=>`<article><span>${escape(CATEGORY_LABELS[row.label] || row.label)}</span><strong>${number(row.devices)}</strong></article>`).join("")}</div></section>`;
       } else content = genericTable(data[routeView(descriptor,state)],state);
       if(data.error&&!data.loading&&!data[routeView(descriptor,state)]&&!(descriptor.renderer==="reboots"&&state.offhours))content='<div class="db-empty"><h3>Запрос не подтверждён</h3><p>Данные не удалены. Повторите запрос или откройте другой раздел.</p></div>';
-      return `<div class="db-workspace">${descriptor.compact ? `<h2>${escape(descriptor.title)}</h2>` : `<header class="db-hero page-header"><div><p class="eyebrow">Локальная аналитика · SQLite</p><h1>${escape(descriptor.title)}</h1><p>${escape(descriptor.summary||"Данные из выбранной локальной базы.")}</p></div><div class="db-live"><span></span>База подключена<small>Ревизия ${escape(revision)}</small></div></header>`}
+      return `<div class="db-workspace">${descriptor.compact ? `<h2>${escape(descriptor.title)}</h2>` : `<header class="db-hero page-header"><div><p class="eyebrow">${bootstrap?.manual?"Сеансовая аналитика · JSON":"Локальная аналитика · SQLite"}</p><h1>${escape(descriptor.title)}</h1><p>${escape(descriptor.summary||"Данные из выбранной локальной базы.")}</p></div><div class="db-live"><span></span>${bootstrap?.manual?"Текущий сеанс":"База подключена"}<small>Ревизия ${escape(revision)}</small></div></header>`}
         ${descriptor.renderer==="reboots"&&oldLogRules?'<aside class="error-panel" role="status"><strong>Для журналов нужна перепроверка по новым правилам Shut down.</strong><p>Пока показана прежняя опубликованная аналитика. Выберите полную исходную папку логов в модуле загрузки: результаты сохраняются по файлам, продолжение после сбоя поддерживается. Нового опроса устройств не требуется. Polycom RPG пока остаётся метаданными.</p><button type="button" class="button secondary" data-route="upload">Открыть импорт логов</button></aside>':""}
-        ${descriptor.compact ? "" : filters(state,descriptor.renderer==="reboots",descriptor.renderer==="inventory",facets)}
+        ${descriptor.compact||descriptor.renderer==="hostname-overview" ? "" : filters(state,descriptor.renderer==="reboots",descriptor.renderer==="inventory"||descriptor.renderer==="hostname",facets,descriptor.renderer==="hostname")}
         <section data-db-panel>
         ${slices.length?`<div class="db-drill-chips">${slices.map((label)=>`<span>${escape(label)}</span>`).join("")}<button type="button" data-db-clear-slice>Снять выбор</button></div>`:""}
         ${data.error ? `<div class="error-panel" role="alert">${escape(data.error)} <button type="button" class="text-button" data-db-retry>Повторить</button></div>` : ""}
@@ -358,13 +386,14 @@
     function refresh() { controller?.abort();controller=typeof root.AbortController==="function"?new root.AbortController():null;
       cache.delete(activeKey); pending.delete(activeKey); generation += 1; options.render(); }
     function handleClick(target) {
-      const button = target.closest("[data-db-kind],[data-db-cell],[data-db-page],[data-db-reset],[data-db-retry],[data-db-device],[data-db-clear-device],[data-db-clear-cell],[data-db-site],[data-db-export],[data-db-duration],[data-db-dimension],[data-db-clear-slice],[data-db-facets-retry],[data-db-offhours],[data-db-offhours-group],[data-db-offhours-domain]");
+      const button = target.closest("[data-db-kind],[data-db-cell],[data-db-page],[data-db-reset],[data-db-retry],[data-db-device],[data-db-clear-device],[data-db-clear-cell],[data-db-site],[data-db-export],[data-db-duration],[data-db-dimension],[data-db-clear-slice],[data-db-facets-retry],[data-db-offhours],[data-db-offhours-group],[data-db-offhours-domain],[data-db-hostname-group]");
       if (!button || !activeDescriptor) return false;
       const state = stateFor(activeDescriptor.route), d = button.dataset;
       if(!("dbOffhoursDomain" in d)&&!d.dbExport)cancelDomainChange(state);
       if("dbFacetsRetry" in d){const key=facetKey(activeDescriptor,state.draftFilters||state.filters),entry=facetCache.get(key);if(entry?.conflict&&options.reload){void options.reload();return true;}if(entry){entry.cancelled=true;entry.controller?.abort();}facetCache.delete(key);options.render();return true;}
       if("dbRetry" in d && cache.get(activeKey)?.conflict && options.reload){void options.reload();return true;}
       if (d.dbExport) { void exportRows(d.dbExport, state); return true; }
+      if("dbHostnameGroup" in d){state.filters.hostnameGroup=d.dbHostnameGroup;delete state.deviceId;delete state.draftFilters;}
       if("dbOffhours" in d && !state.offhours){
         state.beforeOffhours={...state.filters};state.offhours=true;
         state.filters={...(state.savedOffhours||state.filters),period:state.savedOffhours?.period||"2m",source:"logs",accounted:true,category:"vcs",offhoursGroup:state.savedOffhours?.offhoursGroup||"none"};
@@ -402,7 +431,7 @@
       if ("dbClearDevice" in d) delete state.deviceId;
       if ("dbClearCell" in d) { delete state.filters.day; delete state.filters.hour; }
       if("dbClearSlice" in d){delete state.deviceId;delete state.deviceName;for(const key of ["date","day","hour","locationId","durationBucket"])delete state.filters[key];state.table="events";}
-      if ("dbReset" in d) { state.filters=state.offhours?{period:"2m",source:"logs",category:"vcs",accounted:true,offhoursGroup:"none"}:{period:"all",source:"logs"}; delete state.draftFilters;delete state.deviceId; }
+      if ("dbReset" in d) { state.filters=activeDescriptor.renderer==="hostname"?{current:"yes",hostnameGroup:"all",category:activeDescriptor.category}:state.offhours?{period:"2m",source:"logs",category:"vcs",accounted:true,offhoursGroup:"none"}:{period:"all",source:"logs"}; delete state.draftFilters;delete state.deviceId; }
       if ("dbSite" in d) { state.site=!state.site; delete state.deviceId; }
       refresh(); return true;
     }
