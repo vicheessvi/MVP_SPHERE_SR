@@ -16,6 +16,15 @@
     return {present:true,value,conflict:false};
   }
   const validName=value=>typeof value==="string"&&value.length<=512&&!/[\x00-\x1f\x7f]/.test(value);
+  function sourceString(raw,allowEnvelope=false){
+    if(typeof raw==="string")return {valid:validName(raw),value:raw,wrapped:false,conflict:false};
+    const invalid={valid:false,value:null,wrapped:false,conflict:false};
+    if(!allowEnvelope||!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).some(key=>!["result","meta"].includes(key.toLowerCase())))return invalid;
+    const result=lookup(raw,["result"]),meta=lookup(raw,["meta"]);
+    if(result.conflict||meta.conflict)return {...invalid,conflict:true};
+    if(meta.present&&(!meta.value||typeof meta.value!=="object"||Array.isArray(meta.value)))return invalid;
+    return result.present&&validName(result.value)?{valid:true,value:result.value,wrapped:true,conflict:false}:invalid;
+  }
   function normalizedAt(value){if(typeof value!=="string"||!value.trim()||!/(?:Z|[+-]\d\d:\d\d)$/.test(value))return "";const number=Date.parse(value);return Number.isFinite(number)?new Date(number).toISOString():"";}
   function snapshotTime(record){
     let at=normalizedAt(record?.observationAt);
@@ -41,11 +50,11 @@
     if(!complete)return result("unconfirmed","latest_failed");
     const sourcePolicy=policy.sources[cap.transport];if(!sourcePolicy)return result("unconfirmed","network_field_unconfirmed");
     if(data.adapterKey&&data.adapterKey!==cap.key)return result("unconfirmed","adapter_mismatch");
-    const observed=lookup(data,["webBlocks","Device Info","Model"]),token=value=>String(value).toLocaleLowerCase("ru-RU").replace(/[^a-z0-9]/g,"");
-    if(observed.conflict||observed.present&&typeof observed.value!=="string"||typeof observed.value==="string"&&observed.value.trim()&&token(observed.value)!==token(model))return result("unconfirmed","model_mismatch");
+    const observed=lookup(data,["webBlocks","Device Info","Model"]),modelValue=sourceString(observed.value,sourcePolicy.allowResultEnvelope===true),token=value=>String(value).toLocaleLowerCase("ru-RU").replace(/[^a-z0-9]/g,"");
+    if(observed.conflict||observed.present&&(!modelValue.valid||modelValue.value.trim()&&token(modelValue.value)!==token(model)))return result("unconfirmed","model_mismatch");
     const canonical=lookup(data,["hostName"]);if(canonical.conflict)return result("unconfirmed","conflicting_values");
     const legacy=[];
-    for(const path of sourcePolicy.legacyPaths||[]){const candidate=lookup(data,path);if(candidate.conflict)return result("unconfirmed","conflicting_values");if(candidate.present){if(!validName(candidate.value))return result("unconfirmed","invalid_value");legacy.push({value:candidate.value,source:path.join(" → ")});}}
+    for(const path of sourcePolicy.legacyPaths||[]){const candidate=lookup(data,path);if(candidate.conflict)return result("unconfirmed","conflicting_values");if(candidate.present){const decoded=sourceString(candidate.value,sourcePolicy.allowResultEnvelope===true);if(decoded.conflict)return result("unconfirmed","conflicting_values");if(!decoded.valid)return result("unconfirmed","invalid_value");legacy.push({value:decoded.value,source:[...path,...(decoded.wrapped?["result"]:[])].join(" → ")});}}
     let value,source;
     if(canonical.present){const name=canonicalProjection(canonical.value,policy);if(!(sourcePolicy.canonicalSources||[]).includes(name.source))return result("unconfirmed","source_unconfirmed");if(name.status==="unavailable")return result("unconfirmed","name_read_failed");value=name.value;source="hostName.value";if(legacy.some(item=>item.value.trim()!==value.trim()))return result("unconfirmed","conflicting_values");}
     else if(legacy.length){({value,source}=legacy[0]);if(legacy.slice(1).some(item=>item.value.trim()!==value.trim()))return result("unconfirmed","conflicting_values");}
@@ -76,6 +85,6 @@
     const group=filters.hostnameGroup||"all",selected=rows.filter(row=>group==="all"||(group==="non_target"?["prefix_missing","missing"].includes(row.state):row.state===group)).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:String(a.id).localeCompare(String(b.id)));
     return {denominator:rows.length,counts,categories,ruleVersion:POLICY.ruleVersion,caseSensitive:POLICY.caseSensitive,rows:overview?[]:selected.slice(page*size,(page+1)*size),total:overview?0:selected.length,hasNext:!overview&&selected.length>(page+1)*size};
   }
-  const api={POLICY,LABELS,REASONS,lookup,validName,normalizedAt,snapshotTime,canonicalProjection,assess,evaluateLatest,buildView};
+  const api={POLICY,LABELS,REASONS,lookup,validName,sourceString,normalizedAt,snapshotTime,canonicalProjection,assess,evaluateLatest,buildView};
   root.MVP_HOSTNAME_AUDIT=api;if(typeof module==="object"&&module.exports)module.exports=api;
 })(globalThis);

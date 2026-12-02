@@ -48,6 +48,12 @@ class HostnameAuditTests(unittest.TestCase):
         legacy_failure={**newer,"id":"legacy-failure","capturedAt":"2026-12-03T10:00:00Z","observationAt":"","observationAtSource":"file_last_modified"}
         self.assertEqual(audit.evaluate_latest(device,[old,legacy_failure])["snapshotId"],"legacy-failure")
 
+    def test_wrapped_positive_evidence_does_not_override_explicit_failed_read(self):
+        device,record=sample(next(case for case in CASES if case["id"]=="wrapped-both-same"))
+        self.assertTrue(audit.assess(device,record)["source"].endswith(" → result"))
+        record["normalizedData"]["hostName"]={"schemaVersion":1,"meaning":"network_hostname","status":"unavailable","value":None,"source":"extron_host_name_resource_v1"}
+        self.assertEqual(audit.assess(device,record)["code"],"name_read_failed")
+
 
 class HostnameReadModelTests(unittest.TestCase):
     def setUp(self):

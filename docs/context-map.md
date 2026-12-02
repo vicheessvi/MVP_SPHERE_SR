@@ -10,6 +10,11 @@
 - `adapters/extron.py`: сохранение direct empty и safe hostName observation из
   уже выполняемых reads, без расширения сети/transport. Legacy approved paths
   остаются доступны; отсутствие поля не означает пустую строку.
+  `result-envelope-fix.md`: пользовательские скриншоты подтвердили одноуровневый
+  meta/result. Reader принимает result в обоих Host Name paths и Model, metadata
+  не становится именем/запросом. Producer проверяет meta.uri == selected resource.
+  `test_extron.py` и shared fixtures содержат red/green regression, invalid URI и
+  failed-read guard; UI harness теперь использует сохранённые wrapped fields.
 - `read_model.py`: narrow partial latest index, SQL `hostname`/`hostname-overview`,
   compact current-SR scope, агрегаты и страницы <=100, без событийной истории.
 - `product-catalog.js`/`app.js`: independent nav group, семь routes, сохранённый

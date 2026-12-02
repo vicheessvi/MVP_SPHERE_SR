@@ -21,5 +21,19 @@
   {"id":"latest-error","value":"VAC-SYNTHETIC","error":true,"state":"unconfirmed"},
   {"id":"unsupported","category":"switch","model":"Synthetic switch","value":"VAC-SYNTHETIC","state":"not_supported"},
   {"id":"te40-site-not-host","category":"vcs","manufacturer":"Huawei","model":"TE40","omit":true,"siteName":"VKS-SYNTHETIC","state":"unconfirmed"},
-  {"id":"poly-system-not-host","category":"vcs","manufacturer":"Polycom","model":"RealPresence Group 310","omit":true,"siteName":"VKS-SYNTHETIC","state":"unconfirmed"}
+  {"id":"poly-system-not-host","category":"vcs","manufacturer":"Polycom","model":"RealPresence Group 310","omit":true,"siteName":"VKS-SYNTHETIC","state":"unconfirmed"},
+  {"id":"wrapped-meta-name","value":{"meta":{"uri":"/synthetic-host-resource"},"result":"VAC-SYNTHETIC"},"state":"correct"},
+  {"id":"wrapped-result-prefix","value":{"result":"SYNTHETIC"},"state":"prefix_missing"},
+  {"id":"wrapped-empty","value":{"meta":{"uri":"/synthetic-host-resource"},"result":""},"state":"missing"},
+  {"id":"wrapped-null","value":{"result":null},"state":"unconfirmed"},
+  {"id":"wrapped-nested","value":{"result":{"result":"VAC-NESTED"}},"state":"unconfirmed"},
+  {"id":"wrapped-error","value":{"result":"VAC-SYNTHETIC","error":"synthetic failure"},"state":"unconfirmed"},
+  {"id":"wrapped-invalid-meta","value":{"meta":false,"result":"VAC-SYNTHETIC"},"state":"unconfirmed"},
+  {"id":"wrapped-both-same","value":{"meta":{"uri":"/synthetic-one"},"result":"VAC-SYNTHETIC"},"deviceValue":{"meta":{"uri":"/synthetic-two"},"result":"VAC-SYNTHETIC"},"state":"correct"},
+  {"id":"wrapped-both-conflict","value":{"result":"VAC-ONE"},"deviceValue":{"result":"VAC-TWO"},"state":"unconfirmed"},
+  {"id":"wrapped-model","value":{"result":"VAC-SYNTHETIC"},"observedModel":{"meta":{"uri":"/synthetic-model-resource"},"result":"IPCP Pro 250"},"state":"correct"},
+  {"id":"wrapped-model-mismatch","value":{"result":"VAC-SYNTHETIC"},"observedModel":{"result":"IPCP Pro 350"},"state":"unconfirmed"},
+  {"id":"wrapped-info-only","omit":true,"deviceValue":{"meta":{"uri":"/synthetic-host-resource"},"result":"SYNTHETIC"},"state":"prefix_missing"},
+  {"id":"wrapped-mixed","value":"VAC-SYNTHETIC","deviceValue":{"result":"VAC-SYNTHETIC"},"state":"correct"},
+  {"id":"wrapped-uri-not-name","value":{"meta":{"uri":"VAC-NOT-A-NAME"},"result":"SYNTHETIC"},"state":"prefix_missing"}
 ]

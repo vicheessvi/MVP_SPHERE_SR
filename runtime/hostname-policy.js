@@ -19,6 +19,7 @@
     "sources": {
       "extron_web_dynamic_resources_v1": {
         "canonicalSources": ["extron_host_name_resource_v1"],
+        "allowResultEnvelope": true,
         "legacyPaths": [
           ["webBlocks", "LAN Settings", "Host Name"],
           ["webBlocks", "Device Info", "Host Name"]

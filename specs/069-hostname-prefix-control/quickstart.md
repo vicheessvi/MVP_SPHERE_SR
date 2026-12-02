@@ -41,3 +41,8 @@ replace VCS network name with Site Name/System Name.
 
 No live device connection and no production data were needed. Git publication is
 performed separately on explicit administrator request. Extension hooks are absent.
+
+Follow-up result-envelope-fix: shared fixtures include 14 wrapper cases; current
+producer is tested with meta/result resource responses and URI/request guards.
+UI harness imports wrapped fields and opens existing wrapped SQL records. Latest
+regression: JS264/Python301, 26k wrapped records ~5.2/4.9/2.5s, <=33KB response.

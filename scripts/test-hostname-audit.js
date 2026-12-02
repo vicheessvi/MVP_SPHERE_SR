@@ -34,6 +34,13 @@ async function run(){
   assert.equal(api.pollingPayloadProjection({ok:true,hostName:{...canonical,source:"invented"}}).hostName.status,"unavailable");
   assert(!api.pollingPayloadProjection({ok:true,siteName:{value:"VKS-NOT-HOST"}}).hostName);
   assert.equal(api.diffAnalyzedParameters(inv[0],projected,{...projected,hostName:{...projected.hostName,observedAt:"2026-12-02T10:00:00Z"}}).length,0,"Observation metadata is not a configuration change");
+  const wrapped=sample(cases.find(item=>item.id==="wrapped-both-same")),wrappedDevice={id:"synthetic-wrapper",category:"controller",manufacturerRaw:"Extron",modelRaw:"IPCP Pro 250",ipNormalized:"192.0.2.25",nameRaw:"Synthetic wrapper",inCurrentSr:true};
+  let stateForImport=api.createDemoState();stateForImport.inventoryDevices=[wrappedDevice];stateForImport.pollingResults=[];stateForImport.pollingRuns=[];
+  const imported=await api.ingestPollingResultText(stateForImport,{folderName:"2026-12-01_10-00-00",name:"192.0.2.25.json",lastModified:1796119200000,text:JSON.stringify({ok:true,ip:"192.0.2.25",webBlocks:wrapped.record.normalizedData.webBlocks})});
+  const importedRow=imported.state.pollingResults[0];assert.equal(importedRow.matchStatus,"matched");assert.equal(audit.evaluateLatest(wrappedDevice,[importedRow],api.resolvePollingCapability(wrappedDevice)).state,"correct");
+  assert(audit.assess(wrapped.device,wrapped.record,catalog.resolveManifest(wrapped.device)).source.endsWith(" → result"));
+  const failedName={...wrapped.record,normalizedData:{...wrapped.record.normalizedData,hostName:{...canonical,status:"unavailable",value:null}}};
+  assert.equal(audit.assess(wrapped.device,failedName,catalog.resolveManifest(wrapped.device)).code,"name_read_failed","A real explicit name-read failure still blocks fallback");
   const parent=product.MODULE_CATALOG.find(item=>item.route==="hostname-control");assert(parent,"Host Name parent must be registered");
   const children=product.MODULE_CATALOG.filter(item=>item.parentRoute==="hostname-control");assert.equal(children.length,7);assert.equal(new Set(children.map(item=>item.category)).size,7);
   assert.equal(Object.keys(product.buildInventoryRoutes()).length,7,"Host routes must not become Equipment routes");

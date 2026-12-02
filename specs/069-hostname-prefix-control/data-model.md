@@ -2,6 +2,8 @@
 
 - **Policy**: schemaVersion, ruleVersion, caseSensitive=true, trimOuterWhitespace,
   prefix per seven categories, approved canonical sources/legacy paths per transport.
+  Extron additionally declares allowResultEnvelope: one-level string result with
+  optional object meta; applies only to approved Host Name/Model fields, not URIs.
 - **Name observation**: schemaVersion=1, meaning=network_hostname, status read/empty/
   unavailable, value string or null, source enum, observedAt optional normalized UTC.
   Read requires nonblank string, empty requires explicit blank string; invalid type,

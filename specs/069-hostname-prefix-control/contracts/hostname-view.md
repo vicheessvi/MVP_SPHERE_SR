@@ -18,3 +18,9 @@ Optional polling JSON hostName observation uses network meaning, read/empty/unav
 safe source enum and string/null value. Only declared source for the selected ordinary
 transport is accepted. New Extron observation consumes existing dynamic Host Name read;
 ordinary polling URLs/model/TLS/auth/write behaviour and selected-only mode unchanged.
+
+Extron legacy Host Name/Model may be a direct string or one-level object
+`{"meta":{...},"result":"..."}` (meta optional). Only string result is consumed;
+metadata URI is never a name or request target. Additional error/unrecognized
+keys, null/nonstring result and conflicting values remain unconfirmed. Existing
+explicit unavailable typed observation still blocks a legacy success fallback.

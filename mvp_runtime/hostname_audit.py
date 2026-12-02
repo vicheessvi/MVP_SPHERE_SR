@@ -21,6 +21,7 @@ def load_policy():
         raise ValueError("hostname_policy_invalid")
     for transport,source in value.get("sources",{}).items():
         if not re.fullmatch(r"[a-z0-9_]{1,80}",transport) or not isinstance(source,dict):raise ValueError("hostname_policy_invalid")
+        if "allowResultEnvelope" in source and type(source["allowResultEnvelope"]) is not bool:raise ValueError("hostname_policy_invalid")
         if any(not isinstance(item,str) or not re.fullmatch(r"[a-z0-9_]{1,80}",item) for item in source.get("canonicalSources",[])):raise ValueError("hostname_policy_invalid")
         if any(not isinstance(path,list) or not 1<=len(path)<=5 or any(not isinstance(part,str) or not part or len(part)>80 for part in path) for path in source.get("legacyPaths",[])):raise ValueError("hostname_policy_invalid")
     return value
@@ -43,6 +44,16 @@ def lookup(value,path):
 
 def valid_name(value):
     return isinstance(value,str) and len(value)<=512 and not re.search(r"[\x00-\x1f\x7f]",value)
+
+
+def source_string(raw,allow_envelope=False):
+    if isinstance(raw,str):return {"valid":bool(valid_name(raw)),"value":raw,"wrapped":False,"conflict":False}
+    invalid={"valid":False,"value":None,"wrapped":False,"conflict":False}
+    if not allow_envelope or not isinstance(raw,dict) or any(not isinstance(key,str) or key.casefold() not in ("result","meta") for key in raw):return invalid
+    present,value,conflict=lookup(raw,["result"]);meta_present,meta,meta_conflict=lookup(raw,["meta"])
+    if conflict or meta_conflict:return {**invalid,"conflict":True}
+    if meta_present and not isinstance(meta,dict):return invalid
+    return {"valid":True,"value":value,"wrapped":True,"conflict":False} if present and valid_name(value) else invalid
 
 
 def normalized_at(value):
@@ -102,8 +113,9 @@ def assess(device,record,manifest=None,policy=POLICY):
     adapter=data.get("adapterKey")
     if adapter and adapter!=cap.get("key"):return result("unconfirmed","adapter_mismatch")
     model_present,observed,ambiguous=lookup(data,["webBlocks","Device Info","Model"])
+    model_value=source_string(observed,source_policy.get("allowResultEnvelope") is True)
     token=lambda value:re.sub(r"[^a-z0-9]","",str(value).casefold())
-    if ambiguous or model_present and not isinstance(observed,str) or isinstance(observed,str) and observed.strip() and token(observed)!=token(model):return result("unconfirmed","model_mismatch")
+    if ambiguous or model_present and (not model_value["valid"] or model_value["value"].strip() and token(model_value["value"])!=token(model)):return result("unconfirmed","model_mismatch")
     canonical_present,raw,conflict=lookup(data,["hostName"])
     if conflict:return result("unconfirmed","conflicting_values")
     legacy=[]
@@ -111,8 +123,10 @@ def assess(device,record,manifest=None,policy=POLICY):
         present,value,conflict=lookup(data,path)
         if conflict:return result("unconfirmed","conflicting_values")
         if present:
-            if not valid_name(value):return result("unconfirmed","invalid_value")
-            legacy.append((value," → ".join(path)))
+            decoded=source_string(value,source_policy.get("allowResultEnvelope") is True)
+            if decoded["conflict"]:return result("unconfirmed","conflicting_values")
+            if not decoded["valid"]:return result("unconfirmed","invalid_value")
+            legacy.append((decoded["value"]," → ".join([*path,*(["result"] if decoded["wrapped"] else [])])))
     if canonical_present:
         canonical=canonical_projection(raw,policy)
         if canonical["source"] not in source_policy.get("canonicalSources",[]):return result("unconfirmed","source_unconfirmed")

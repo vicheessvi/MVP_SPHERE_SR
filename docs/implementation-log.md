@@ -2,6 +2,32 @@
 
 Этот журнал фиксирует только значимые изменения проекта.
 
+## 2026-12-02 — исправление Host Name в объекте meta/result
+
+Администратор показал непустой Host Name без VAC- в Device Info и LAN Settings,
+оба поля имели оболочку meta/result. Первоначальные fixtures проверяли прямую
+строку и пропустили этот формат. Ошибка воспроизведена red tests: invalid_value
+либо model_mismatch, а ожидается prefix_missing.
+
+Feature 069 / ADR-0073 уточнены: одноуровневая оболочка разрешена в policy для
+Extron; JS/Python readers берут строковый result в approved Host Name/Model paths.
+Два совпадающих значения дают одно наблюдение, разные — конфликт. Null/ошибка/
+вложенный объект и explicit failed typed read не превращаются в успешное чтение.
+URI остаётся метаданными, Site Name ВКС по-прежнему не подставляется.
+
+Producer распаковывает meta/result ответа существующего resource только при
+совпадении meta.uri с уже выбранным bundle URI. Request count/transport/права
+не менялись, перехода по URI метаданных нет. Сохранённые в БД wrappers читает
+новый readonly view без изменения records/ревизии и без переимпорта исходников.
+
+Проверки: JavaScript 264/264, Python 301/301; 14 новых paired cases, SQL/reference,
+producer/scalar/typed output, URI mismatch и failed-read guards. Real loopback
+API/SQLite/Chrome и file:// импорт — 140 synthetic устройств с wrapped fields,
+фильтры/клики/страницы50 и прежний fingerprint. 26k wrapped records: ~5.2/4.9/2.5с,
+до33КБ response, covering SEARCH latest index. Реальные имена/URI/скриншоты не
+попали в проект; настоящая БД и устройства не менялись. Перезапуск Python нужен,
+повторный импорт уже сохранённых значений — нет. Публикация Git отдельно по запросу.
+
 ## 2026-12-02 — контроль сетевого Host Name и префиксов
 
 Feature 069 / ADR-0073: новый модуль и семь подразделов текущей SR, независимо

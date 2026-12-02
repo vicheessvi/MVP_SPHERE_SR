@@ -34,6 +34,14 @@
   Семь независимых Host Name routes не входят в Equipment inventory route map;
   filters/rings/table имеют общий denominator до status drilldown. file:// — только
   сеансовый reference fallback. Никаких rename/DNS/vendor/write-команд.
+  Уточнение 2026-12-02: пользователь подтвердил Extron Host Name в meta/result
+  envelope в обоих approved paths. allowResultEnvelope разрешён только источнику
+  Extron, result должен быть строкой, optional meta — объектом; URI не значение.
+  Та же оболочка Model распаковывается перед прежней модельной сверкой. Явный
+  failed typed read не обходится, ошибки/null/конфликты остаются неизвестными.
+  Producer распаковывает exact meta/result только при meta.uri == уже выбранному
+  resource URI текущего bundle; не следовать URI из метаданных. Старые records
+  переоцениваются readonly без переписывания JSON/БД и без повторного опроса.
 
 - Feature 068 / ADR-0072: offhours показывает applied source/cohort/calendar/period/
   domain и дополнительные metadata filters. Заголовок — количество текущей выборки,

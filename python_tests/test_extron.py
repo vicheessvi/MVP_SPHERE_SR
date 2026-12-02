@@ -7,6 +7,26 @@ from mvp_runtime.adapters.extron import build_web_blocks, extract_resource_uris,
 
 
 class ExtronTests(unittest.TestCase):
+    def test_meta_result_resources_generate_scalar_hostname_and_model(self) -> None:
+        serial_uri="/QUJDREVGR0hJSktMTU5PUA==";host_uri="/aG9zdG5hbWUtc3ludGhldGlj";model_uri="/bW9kZWxuYW1lLXN5bnRoZXRpYw=="
+        for name in ("VAC-SYNTHETIC","SYNTHETIC",""):
+            calls=[]
+            def request(options):
+                path=options["path"];calls.append(path)
+                if path=="/www/index.html":return {"status_code":401,"headers":[],"body":""}
+                if path.startswith("/api/login"):return {"status_code":200,"headers":[("Set-Cookie","NortxeSession=synthetic-cookie")],"body":""}
+                if path=="/www/main.js":return {"status_code":200,"headers":[],"body":f"serialNumber: '{serial_uri}'; hostName: '{host_uri}'; modelName: '{model_uri}'; this.unitInfo"}
+                uri=next(uri for uri in (serial_uri,host_uri,model_uri) if path.endswith(uri))
+                value="SYNTHETIC-SERIAL" if uri==serial_uri else "IPCP Pro 250" if uri==model_uri else name
+                return {"status_code":200,"headers":[],"body":json.dumps({"meta":{"uri":uri},"result":value})}
+            result=poll_extron_device({"ip":"192.0.2.10"},[{"username":"synthetic-user","password":"synthetic-only"}],{"request":request,"now":lambda:1_700_000_000.0})
+            self.assertTrue(result["ok"]);self.assertEqual(len(calls),6)
+            self.assertEqual(result["webBlocks"]["Device Info"]["Model"],"IPCP Pro 250")
+            self.assertEqual(result["webBlocks"]["LAN Settings"]["Host Name"],name)
+            self.assertEqual(result["webBlocks"]["Device Info"]["Host Name"],name)
+            self.assertEqual(result["hostName"]["status"],"read" if name else "empty")
+            self.assertEqual(result["hostName"]["value"],name)
+
     def test_explicit_empty_hostname_is_not_replaced_by_fallback(self) -> None:
         blocks=build_web_blocks({"hostName":"","allLan":{"hostname":"VAC-FALLBACK"}},"192.0.2.10")
         self.assertEqual(blocks["LAN Settings"]["Host Name"],"")
@@ -28,6 +48,21 @@ class ExtronTests(unittest.TestCase):
             self.assertEqual(result["hostName"]["meaning"],"network_hostname")
             self.assertEqual(result["hostName"]["status"],"empty" if host_status==200 else "unavailable")
             self.assertEqual(result["hostName"]["value"],"" if host_status==200 else None)
+
+    def test_meta_uri_mismatch_does_not_change_request_target_or_confirm_name(self) -> None:
+        serial_uri="/QUJDREVGR0hJSktMTU5PUA==";host_uri="/aG9zdG5hbWUtc3ludGhldGlj";calls=[]
+        def request(options):
+            path=options["path"];calls.append(path)
+            if path=="/www/index.html":return {"status_code":401,"headers":[],"body":""}
+            if path.startswith("/api/login"):return {"status_code":200,"headers":[("Set-Cookie","NortxeSession=synthetic-cookie")],"body":""}
+            if path=="/www/main.js":return {"status_code":200,"headers":[],"body":f"serialNumber: '{serial_uri}'; hostName: '{host_uri}'; this.unitInfo"}
+            if path.endswith(serial_uri):return {"status_code":200,"headers":[],"body":json.dumps({"result":"SYNTHETIC"})}
+            return {"status_code":200,"headers":[],"body":json.dumps({"meta":{"uri":"/synthetic-wrong-resource"},"result":"VAC-SYNTHETIC"})}
+        result=poll_extron_device({"ip":"192.0.2.10"},[{"username":"synthetic-user","password":"synthetic-only"}],{"request":request})
+        self.assertTrue(result["ok"]);self.assertEqual(len(calls),5)
+        self.assertFalse(any("synthetic-wrong-resource" in path for path in calls))
+        self.assertEqual(result["hostName"]["status"],"unavailable")
+        self.assertIsNone(result["hostName"]["value"])
 
     def test_resource_discovery_requires_unambiguous_safe_uris(self) -> None:
         one = "/QUJDREVGR0hJSktMTU5PUA=="

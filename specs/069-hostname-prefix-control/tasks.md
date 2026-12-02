@@ -51,6 +51,15 @@
 
 ## Dependencies and execution
 
+### Follow-up — result envelope regression
+
+- [x] T023 Зафиксировать пользовательское доказательство и границы в result-envelope-fix.md без реальных значений.
+- [x] T024 Добавить red fixtures и проверки Extron producer для meta/result в tests/fixtures/hostname-cases.json и python_tests/test_extron.py.
+- [x] T025 Подключить approved envelope decoder с parity в runtime/hostname-audit.js и mvp_runtime/hostname_audit.py.
+- [x] T026 Уточнить распаковку уже выбранного dynamic resource в mvp_runtime/adapters/extron.py без новых requests.
+- [x] T027 Проверить wrappers в настоящем loopback UI/SQLite и file:// импорте, сохранив records fingerprint.
+- [x] T028 Пройти полные регрессии/scale/safety и обновить ADR/README/context/implementation log.
+
 Setup → Foundation → US1/US2 → US3 → Polish. Tests precede implementation in each
 story. US1 data flow and US2 navigation can be inspected/tested separately, but the
 complete screen needs both. [P] test files can run concurrently; shared app/db files

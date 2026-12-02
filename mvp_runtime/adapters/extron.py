@@ -384,6 +384,13 @@ def poll_extron_device(device: dict[str, Any], credentials: Any, options: dict[s
                 continue
             if isinstance(value, dict) and len(value) == 1 and next(iter(value)) in {"value", "data", "result"}:
                 value = next(iter(value.values()))
+            elif isinstance(value,dict) and set(value)=={"meta","result"}:
+                # The URI is checked against the resource already selected from the current bundle;
+                # metadata never becomes a new request target or the parameter's value.
+                if not isinstance(value["meta"],dict) or value["meta"].get("uri")!=uri:
+                    resource_errors[key]="resource_schema_unconfirmed"
+                    continue
+                value=value["result"]
             if isinstance(value, dict) and isinstance(value.get("error"), str):
                 resource_errors[key] = value["error"]
             values[key] = value

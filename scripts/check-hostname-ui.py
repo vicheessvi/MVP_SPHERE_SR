@@ -30,12 +30,13 @@ def device(index,category="controller",maker="Extron",model="IPCP Pro 250"):
 def observation(row,index):
     mode=index%6
     name="VAC-SYNTHETIC" if mode==0 else "vac-<img src=x onerror=alert(1)>" if mode==1 else "" if mode==2 else None
+    name_observation={"meta":{"uri":"/synthetic-host-resource"},"result":name}
     return {"id":"poll-"+row["id"],"deviceId":row["id"],"filename":row["ipNormalized"]+".json",
             "parseStatus":"parsed","matchStatus":"matched","pollStatus":"processing_error" if mode==4 else "success",
             "capturedAt":"2026-12-09T10:00:00Z","observationAt":"2026-12-01T10:00:00Z","observationAtSource":"payload_captured_at",
             "rawSha256":hashlib.sha256(row["id"].encode()).hexdigest(),
-            "normalizedData":{"ok":mode!=4,"webBlocks":{"LAN Settings":{} if name is None else {"Host Name":name},
-                "Device Info":{"Model":row["modelRaw"],"Site Name":"VKS-NOT-NETWORK"},"Project Info":{"ignored":"x"*2048}}}}
+            "normalizedData":{"ok":mode!=4,"webBlocks":{"LAN Settings":{} if name is None else {"Host Name":name_observation},
+                "Device Info":{"Model":{"meta":{"uri":"/synthetic-model-resource"},"result":row["modelRaw"]},"Site Name":"VKS-NOT-NETWORK",**({"Host Name":name_observation} if name is not None else {})},"Project Info":{"ignored":"x"*2048}}}}
 
 
 def fingerprint(model,workspace):

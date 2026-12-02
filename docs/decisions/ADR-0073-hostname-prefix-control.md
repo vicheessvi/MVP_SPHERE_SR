@@ -72,3 +72,32 @@ EXPLAIN показывает covering SEARCH по latest index без сорти
 Данные администратора/реальные устройства не использовались. Для появления
 подтверждённого сетевого имени ВКС потребуется отдельное исследование его контракта;
 результат этого модуля не выдаётся за такую live-проверку.
+
+## Уточнение 2026-12-02 — Extron result envelope
+
+После первоначальной проверки администратор показал Host Name в двух разделах
+одного JSON: объект meta/result, а не прямая строка. Этот вариант не покрывался
+первоначальными fixtures и ошибочно давал invalid_value. У Model аналогичная
+оболочка могла блокировать оценку ещё раньше. Значения и изображения не копируются
+в проект; `result-envelope-fix.md` фиксирует границы и воспроизводимый synthetic case.
+
+Approved Extron source явно допускает одноуровневый result с optional object meta.
+Для Host Name/Model извлекается только строковый result, без рекурсии и без URI
+в роли значения. Direct strings совместимы, совпадения двух paths не удваиваются,
+конфликты/ошибки/недопустимый тип остаются unknown. Explicit failed typed observation
+по-прежнему не обходится другим legacy полем; network/SR/model/latest gates прежние.
+
+Producer уже выбирает resource URI из текущего bundle. Двухпольный meta/result
+ответ распаковывается только если meta.uri совпадает с этим URI. Не совпавшие
+метаданные не вызывают новых requests и не подтверждают значение. Старые typed
+read/empty и обычные direct/однопольные ответы совместимы; новые endpoints/права
+не добавлены. Исправление reader работает с сохранённой проекцией БД readonly,
+не меняет prefix ruleVersion, индексы/ревизию/исходники и не требует перечтения логов.
+
+Регрессия: 14 новых shared cases, SQL/reference parity, actual JSON import,
+wrapped Model, producer output/scalar+typed name и request-count/URI guards.
+Real Python/SQLite/Chrome + file://: 140 synthetic устройств, wrappers в сохранённых
+полях, все семь разделов/фильтры/страницы50, records fingerprint неизменен.
+JavaScript 264/264, Python 301/301. Повторный 26k замер с wrapped fields:
+overview ~5.2с, controllers ~4.9с, домен ~2.5с, response <=33КБ, narrow latest index.
+Проверка БД администратора и live-опрос по этому уточнению не выполнялись.
