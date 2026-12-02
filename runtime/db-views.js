@@ -2,7 +2,7 @@
   "use strict";
   const KIND_LABELS = { confirmed_reboot: "Перезагрузки", power_off: "Штатные выключения",
     suspected_power_loss: "Предполагаемые паузы", unknown_start: "Причина запуска неизвестна", start_after_shutdown: "Запуски после выключения" };
-  const OFFHOURS_LABELS={none:"Выключения не зафиксированы",once:"Одно штатное выключение",repeated:"Два и более штатных выключения",suspected:"Только предполагаемые паузы",unknown:"Недостаточно данных"};
+  const OFFHOURS_LABELS={none:"Выключения не зафиксированы",once:"Одно штатное выключение",repeated:"Два и более штатных выключения",suspected:"Только предполагаемые паузы",unknown:"Терминалы ВКС в статусе «Учёт», не отвечающие условиям фильтров"};
   const CATEGORY_LABELS = { vcs: "Терминалы ВКС", controller: "Контроллеры", panel: "Панели", switch: "Коммутаторы",
     matrix_switch: "Матрицы", scaler: "Скалеры", audio_processor: "Аудиопроцессоры",other:"Не классифицировано" };
   const STATUS = { success: "Успешно", never: "Не опрашивалось", authorization_error: "Ошибка авторизации",
@@ -17,11 +17,13 @@
     const states = new Map(), cache = new Map(), pending = new Map();
     const facetCache=new Map();
     const dimensions=["domain","category","manufacturer","model","locationId","address"];
+    function cancelDomainChange(state){if(state.domainChangeToken){state.domainChangeToken=null;state.applyingFilters=false;delete state.draftFilters;}}
     const stateFor = (route) => {
       if (!states.has(route)) states.set(route, { filters: { period: "all",source:"logs" }, page: 0, kind: "confirmed_reboot", table: "events" });
       return states.get(route);
     };
     function setRevision(info) {
+      for(const state of states.values())cancelDomainChange(state);
       if(facetInputTimer){clearTimeout(facetInputTimer);facetInputTimer=null;}
       for(const entry of new Set(facetCache.values())){entry.cancelled=true;entry.controller?.abort();}
       revision = info.revision; bootstrap = info;
@@ -152,6 +154,7 @@
     }
     function publish(){if(!options.update?.())options.render();}
     function deactivate(){
+      for(const state of states.values())cancelDomainChange(state);
       if(facetInputTimer){clearTimeout(facetInputTimer);facetInputTimer=null;}
       if(!activeKey)return;
       controller?.abort();controller=null;generation+=1;activeKey="";activeDescriptor=null;pending.clear();
@@ -261,9 +264,15 @@
       const rows=(data.rows||[]).map(r=>[
         `<button type="button" class="text-button" data-db-device="${escape(r.device)}">${escape(r.name)}</button><small>${escape(r.model)}</small>`,
         ...[r.ip,r.mac,r.locationName,r.address,r.domain,OFFHOURS_LABELS[r.cohort],r.confirmed,r.suspected,r.reboots,r.firstPower||"—",r.lastPower||"—",r.observedEvents].map(escape)]);
-      return `<section class="db-section db-offhours-intro"><div><p class="eyebrow">Актуальная SR · статус оборудования «Учёт» · календарь РФ</p><h2>Выключения в нерабочее время</h2><p>${escape(data.period.from)} — ${escape(data.period.toExclusive)} <small>(окончание не включается)</small></p></div><div class="db-offhours-total"><b>${number(data.denominator)}</b><span>терминалов в фильтре</span></div>
+      const domainValue=String(state.filters.domain||"").trim().toLocaleLowerCase("ru-RU").replaceAll("ё","е");
+      const domainLabel=data.domainSummary?.domains?.find(row=>row.value===domainValue)?.label||state.filters.domain||"Все домены";
+      const additional=Object.entries({manufacturer:"Производитель",model:"Модель",locationId:"Локация (ID)",address:"Адрес",search:"Поиск"}).filter(([key])=>state.filters[key]).map(([key,label])=>`${label}: ${state.filters[key]}`);
+      if(state.filters.vip)additional.push("VIP: "+(state.filters.vip==="yes"?"Да":"Нет"));
+      const domainCards=data.domainSummary?`<section class="db-offhours-domain-summary" aria-label="Количество терминалов Учёт по доменам SR"><h3>Общий итог и разделение по доменам</h3><div class="db-offhours-domain-cards"><button type="button" class="db-offhours-domain-card" data-db-offhours-domain="" aria-pressed="${!domainValue}"><span>Все домены SR</span><b data-offhours-sr-total>${number(data.domainSummary.total)}</b></button>${data.domainSummary.domains.map(row=>row.value?`<button type="button" class="db-offhours-domain-card" data-db-offhours-domain="${escape(row.value)}" aria-pressed="${domainValue===row.value}"><span>Домен: ${escape(row.label)}</span><b>${number(row.devices)}</b></button>`:`<div class="db-offhours-domain-card db-offhours-domain-unspecified"><span>${escape(row.label)}</span><b>${number(row.devices)}</b></div>`).join("")}</div><p>Это все терминалы ВКС в статусе «Учёт» из актуальной SR, до ограничений по домену, модели, локации и другим условиям. Нажмите домен, чтобы пересчитать выборку ниже.</p></section>`:'<p class="warning-panel">Общий итог доменов не получен. Обновите проект целиком и перезапустите Python runtime; текущая выборка не подменяет общий итог SR.</p>';
+      return `<section class="db-section db-offhours-intro"><div class="db-offhours-applied" data-offhours-applied><h3>Применяемые фильтры:</h3><ul><li>Выгрузка по устройствам SR</li><li>Терминалы ВКС в статусе «Учёт»</li><li>Производственный календарь</li><li>Домен: ${escape(domainLabel)}</li>${additional.map(label=>`<li>${escape(label)}</li>`).join("")}<li class="db-offhours-applied-period">Временной период: ${escape(data.period.from)} — ${escape(data.period.toExclusive)} <small>(окончание не включается)</small></li></ul></div><div class="db-offhours-heading"><h2>Количество терминалов в статусе «Учёт»: <b data-offhours-selected-total>${number(data.denominator)}</b></h2><p>100% каждой круговой диаграммы — ${number(data.denominator)} устройств применённой выборки. Домен: ${escape(domainLabel)}. Выбор группы диаграммы меняет список, а не эти 100%.</p></div>
+        ${domainCards}${state.applyingFilters?'<p role="status" class="db-offhours-domain-pending">Применяем фильтр домена: проверяем доступные значения модели, производителя и локации…</p>':""}
         <p class="db-offhours-rule">Пятидневка с переносами. Выходные и праздники — весь день, рабочие дни — 18:00–07:00. Время локальное для каждого терминала.</p></section>
-        ${rings}<p class="db-offhours-note">«Выключения не зафиксированы» — в периоде есть события, но нет штатных выключений или предполагаемых пауз в выбранное нерабочее время. Это не доказательство непрерывной работы. Полнота журнала неизвестна. Одни фрагменты без положительных выключений — «Недостаточно данных», не доказательство отсутствия выключений. Архивы Polycom без событийного разбора — «Недостаточно данных».</p>
+        ${rings}<p class="db-offhours-note">«Выключения не зафиксированы» — в периоде есть события, но нет штатных выключений или предполагаемых пауз в выбранное нерабочее время. Это не доказательство непрерывной работы. Полнота журнала неизвестна. Группа «${escape(OFFHOURS_LABELS.unknown)}» означает отсутствие пригодных событий за период либо только фрагменты без учитываемых выключений/пауз; Polycom TGZ без событийного разбора также остаётся в ней. Это прежняя группа недостаточности данных, а не устройства вне выбранного домена или иных внешних фильтров. Состав и правила группы не изменены.</p>
         ${heatmap(data,state,true)}
         ${data.tops?.length?`<section class="db-section"><div class="db-section-title"><h2>TOP 5 по перезагрузкам в выбранной группе</h2><span>Только подтверждённые события в нерабочее время</span></div><div class="db-offhours-top">${data.tops.map(r=>`<button type="button" data-db-device="${escape(r.device)}"><span>${escape(r.name)}</span><b>${number(r.reboots)}</b></button>`).join("")}</div></section>`:""}
         <section class="db-section"><div class="db-section-title"><div><h2>${escape(OFFHOURS_LABELS[selected]||"Все ВКС «Учёт»")}</h2><p>Устройств в списке: ${number(data.matchedDevices)}</p></div><button type="button" class="button secondary" data-db-export="offhours">Скачать выбранную группу XLSX</button></div>
@@ -349,9 +358,10 @@
     function refresh() { controller?.abort();controller=typeof root.AbortController==="function"?new root.AbortController():null;
       cache.delete(activeKey); pending.delete(activeKey); generation += 1; options.render(); }
     function handleClick(target) {
-      const button = target.closest("[data-db-kind],[data-db-cell],[data-db-page],[data-db-reset],[data-db-retry],[data-db-device],[data-db-clear-device],[data-db-clear-cell],[data-db-site],[data-db-export],[data-db-duration],[data-db-dimension],[data-db-clear-slice],[data-db-facets-retry],[data-db-offhours],[data-db-offhours-group]");
+      const button = target.closest("[data-db-kind],[data-db-cell],[data-db-page],[data-db-reset],[data-db-retry],[data-db-device],[data-db-clear-device],[data-db-clear-cell],[data-db-site],[data-db-export],[data-db-duration],[data-db-dimension],[data-db-clear-slice],[data-db-facets-retry],[data-db-offhours],[data-db-offhours-group],[data-db-offhours-domain]");
       if (!button || !activeDescriptor) return false;
       const state = stateFor(activeDescriptor.route), d = button.dataset;
+      if(!("dbOffhoursDomain" in d)&&!d.dbExport)cancelDomainChange(state);
       if("dbFacetsRetry" in d){const key=facetKey(activeDescriptor,state.draftFilters||state.filters),entry=facetCache.get(key);if(entry?.conflict&&options.reload){void options.reload();return true;}if(entry){entry.cancelled=true;entry.controller?.abort();}facetCache.delete(key);options.render();return true;}
       if("dbRetry" in d && cache.get(activeKey)?.conflict && options.reload){void options.reload();return true;}
       if (d.dbExport) { void exportRows(d.dbExport, state); return true; }
@@ -362,6 +372,21 @@
         for(const key of ["date","day","hour","durationBucket"])delete state.filters[key];
       }
       if(d.dbOffhoursGroup){state.filters.offhoursGroup=d.dbOffhoursGroup;delete state.filters.day;delete state.filters.hour;delete state.deviceId;delete state.draftFilters;}
+      if("dbOffhoursDomain" in d&&state.offhours){
+        const next={...state.filters};if(d.dbOffhoursDomain)next.domain=d.dbOffhoursDomain;else delete next.domain;
+        delete next.day;delete next.hour;
+        const token=Symbol("offhours-domain"),selectedDescriptor=activeDescriptor,selectedRevision=revision;
+        state.domainChangeToken=token;state.draftFilters=next;state.applyingFilters=true;
+        const entry=fetchFacets(selectedDescriptor,next);options.render();
+        void entry.promise.then(()=>{
+          if(state.domainChangeToken!==token)return;
+          state.domainChangeToken=null;state.applyingFilters=false;delete state.draftFilters;
+          if(revision!==selectedRevision||activeDescriptor?.route!==selectedDescriptor.route||!state.offhours){if(activeDescriptor?.route===selectedDescriptor.route)options.render();return;}
+          state.filters=entry.data?normalizeFilters(next,entry.data):next;
+          delete state.deviceId;delete state.deviceName;state.page=0;refresh();
+        });
+        return true;
+      }
       if(d.dbKind&&state.offhours){state.savedOffhours={...state.filters};state.filters={...(state.beforeOffhours||{period:"all",source:"logs"})};state.offhours=false;delete state.deviceId;delete state.draftFilters;}
       if (d.dbKind) { state.kind=d.dbKind; state.table="events";delete state.filters.durationBucket; delete state.filters.day; delete state.filters.hour;
         if(state.filters.source==="json"&&["power_off","suspected_power_loss","start_after_shutdown"].includes(state.kind))state.filters.source="logs"; }
@@ -444,7 +469,7 @@
           :[...commonHeaders,"Штатные выключения","Предполагаемые паузы","Первое штатное","Последнее штатное","Первая пауза","Последняя пауза","Достоверность","Статус SR"];
         const common=r=>[r.name,r.model||"",r.ip,r.mac,r.domain||"",r.vip?"Да":"Нет",r.locationName,r.address];
         const matrix=[headers,...rows.map(r=>kind==="site"?[r.name,r.siteName,r.ip,parse(r.payload).macNormalized||parse(r.payload).macRaw||"",r.address,r.locationName,r.domain]
-          :kind==="offhours"?[...common(r),"Учёт",OFFHOURS_LABELS[r.cohort]||"Недостаточно данных",r.confirmed,r.suspected,r.reboots,r.firstPower||"",r.lastPower||"",r.observedEvents,r.firstObserved||"",r.lastObserved||""]
+          :kind==="offhours"?[...common(r),"Учёт",OFFHOURS_LABELS[r.cohort]||OFFHOURS_LABELS.unknown,r.confirmed,r.suspected,r.reboots,r.firstPower||"",r.lastPower||"",r.observedEvents,r.firstObserved||"",r.lastObserved||""]
           :kind==="reboot"?[...common(r),r.reboots,r.firstReboot||"",r.lastReboot||"","Подтверждено логом","Учёт"]
           :[...common(r),r.confirmed,r.suspected,r.firstPower||"",r.lastPower||"",r.firstSuspected||"",r.lastSuspected||"",[r.confirmed?"штатное выключение: подтверждено":"",r.suspected?"пауза: предположение":""].filter(Boolean).join("; "),"Учёт"])];
         const sheet=root.XLSX.utils.aoa_to_sheet(matrix);
@@ -454,6 +479,11 @@
         const book=root.XLSX.utils.book_new();root.XLSX.utils.book_append_sheet(book,sheet,kind==="offhours"?"Нерабочее время":kind==="site"?"Данные":kind==="reboot"?"Перезагрузки":"Питание");
         if(kind==="offhours"){
           const terms=[["Условие","Значение"],["Статус оборудования в актуальной SR","Учёт"],["Категория","Терминалы ВКС"],
+            ["Источник перечня","Выгрузка по устройствам SR"],["Применяемый календарь","Производственный календарь"],
+            ["Терминалов в применённой выборке (100% диаграмм)",offhoursMeta.denominator],
+            ["Всего терминалов Учёт в SR, все домены",offhoursMeta.domainSummary?.total??"Сводка не получена"],
+            ...(offhoursMeta.domainSummary?.domains||[]).map(domain=>["Терминалов в SR — "+domain.label,domain.devices]),
+            ["Область общего итога SR","До ограничений по домену, модели, локации и другим условиям. Проценты диаграмм — по применённой выборке."],
             ["Период от (включительно)",offhoursMeta.period.from],["Период до (не включая)",offhoursMeta.period.toExclusive],
             ["Группа",OFFHOURS_LABELS[state.filters.offhoursGroup]||"Все ВКС «Учёт»"],
             ["Нерабочее время",{all:"Всё нерабочее время",night:"Рабочие дни: 18:00–07:00",weekend:"Выходные, весь день",holiday:"Праздники и переносы, весь день"}[state.filters.offhoursTime||"all"]],

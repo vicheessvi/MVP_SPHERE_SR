@@ -1,5 +1,17 @@
 # Карта контекста
 
+## Feature 068 — применяемые фильтры и итоги доменов ВКС Учёт
+
+- `specs/068-offhours-domain-summary/`, ADR-0072: source/период/домен видны в applied
+  panel, заголовок с denominator, общий SR и отдельные domain totals не смешиваются.
+- `ReadModel.offhours`: additive SR-only domainSummary, event SQL/cohorts/rules прежние.
+- `runtime/db-views.js`/`styles.css`: header/cards/select, длинная новая unknown label,
+  объяснение её прежней семантики и XLSX conditions по общей/выбранной области.
+- Проверки: `test_offhours_domain_totals_and_filtered_event_denominator_are_distinct`,
+  `scripts/test-offhours-domains.js`, `check-real-db-filters.py --offhours`:
+  5000 устройств/два домена, select/card/all, denominator/%, XLSX/узкий экран,
+  неизменная synthetic БД, без vendor network.
+
 ## Feature 067 — отчёт опросов/изменений и XLSX причин отказа
 
 - `specs/067-polling-outcome-report/`, ADR-0071: только отчёт уже выбранных действий,

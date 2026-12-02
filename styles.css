@@ -420,9 +420,9 @@ meter {
 .log-import-progress .button { justify-self: start; }
 
 /* DB-first workspaces: bounded, distinct overview/exploration/detail hierarchy. */
-.db-workspace { display:grid; gap:22px; min-width:0; animation:db-view-in .25s ease-out; }
+.db-workspace { display:grid; grid-template-columns:minmax(0,1fr); gap:22px; min-width:0; animation:db-view-in .25s ease-out; }
 .db-hero { display:flex; flex-wrap:wrap;justify-content:space-between; gap:20px; align-items:center; padding:30px 34px; border-radius:24px; border:1px solid #dce7ee; background:radial-gradient(ellipse at 94% 5%,#d8e5fd 0,transparent 43%),linear-gradient(125deg,#ffffff,#f1f8f8); }
-.db-hero>div:first-child {flex:1 1 420px}.db-workspace>[data-db-panel] {display:grid;gap:22px}.db-workspace>section[data-db-panel] {display:grid;gap:22px}
+.db-hero>div:first-child {flex:1 1 420px}.db-workspace>[data-db-panel] {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:22px}.db-workspace>section[data-db-panel] {display:grid;gap:22px}
 .db-hero h1 { margin:6px 0 12px; font-size:clamp(1.45rem,2.2vw,2.15rem); letter-spacing:-.035em; }
 .db-hero p { color:#526b7d; max-width:650px; margin:0; line-height:1.6; }
 .db-live { display:grid; grid-template-columns:8px 1fr; align-items:center; gap:8px; flex-shrink:0; font-weight:650; color:#266d64; font-size:.8rem; }
@@ -465,6 +465,24 @@ meter {
 .db-offhours-intro h2 {font-size:1.55rem;letter-spacing:-.035em;margin:8px 0 12px}
 .db-offhours-intro p {color:#4d697d;line-height:1.6;font-size:.82rem}
 .db-offhours-intro p small {display:block;color:#728395}
+.db-offhours-intro .db-offhours-applied,.db-offhours-heading,.db-offhours-domain-summary {grid-column:1/-1;min-width:0}
+.db-offhours-applied {border:1px solid #d5e4e6;background:#ffffffb8;border-radius:12px;padding:15px 18px}
+.db-offhours-applied h3 {margin:0 0 10px;font-size:.88rem;color:#35576a}
+.db-offhours-applied ul {display:flex;flex-wrap:wrap;list-style:none;padding:0;margin:0;gap:8px}
+.db-offhours-applied li {padding:6px 10px;border-radius:7px;background:#edf3f7;color:#3e6072;font-size:.78rem;line-height:1.55;overflow-wrap:anywhere;max-width:100%}
+.db-offhours-applied li.db-offhours-applied-period {flex-basis:100%;background:#e8f3ee;color:#285d50}
+.db-offhours-applied-period small {display:inline;color:#537b71}
+.db-offhours-heading h2 b {color:#246657;font-variant-numeric:tabular-nums;white-space:nowrap}
+.db-offhours-domain-summary h3 {font-size:.92rem;color:#31546c;margin:0 0 11px}
+.db-offhours-domain-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:10px}
+.db-offhours-domain-card {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;text-align:left;background:#fff;border:1px solid #cddce3;border-radius:10px;padding:14px 16px;color:#355b70;min-width:0;cursor:pointer}
+.db-offhours-domain-card span {overflow-wrap:anywhere;font-size:.87rem;line-height:1.5}
+.db-offhours-domain-card b {font-size:1.65rem;font-variant-numeric:tabular-nums}
+.db-offhours-domain-card[aria-pressed="true"] {background:#e6f3ed;border-color:#76a894;color:#205a49;box-shadow:0 0 0 2px #76a89420}
+.db-offhours-domain-card:hover {border-color:#5d8caa}
+.db-offhours-domain-card:focus-visible {outline:3px solid #4e74df;outline-offset:3px}
+.db-offhours-domain-unspecified {background:#f4f5f7;cursor:default;color:#657582}
+.db-offhours-domain-summary>p {font-size:.76rem;margin:10px 0 0}
 .db-offhours-rule {grid-column:1/-1;margin:0;border-top:1px solid #d6e4ee;padding-top:16px}
 .db-offhours-total {display:grid;align-content:center;text-align:right;gap:5px;min-width:125px}
 .db-offhours-total b {font-size:2.7rem;letter-spacing:-.07em;font-variant-numeric:tabular-nums;color:#2d5d83}

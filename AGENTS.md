@@ -4,7 +4,7 @@
 
 Проект подготовлен к дальнейшему редактированию через ИИ-агента и GitHub SpecKit.
 
-- Видение: `docs/project-vision.md`. Текущая feature: `specs/067-polling-outcome-report/`; DB-first архитектура feature 061 сохраняется.
+- Видение: `docs/project-vision.md`. Текущая feature: `specs/068-offhours-domain-summary/`; DB-first архитектура feature 061 сохраняется.
 - Интерфейс: Windows, HTML5, CSS3, Vanilla JavaScript, browser File/System Access API, vendored SheetJS CE 0.20.3.
 - Production runtime автоматического опроса: установленный Python 3.11+ и только стандартная библиотека; `START_MVP_SPHERE_SR.py` открывает авторизованную loopback-сессию.
 - Node.js используется только при разработке для JavaScript regression/reference checks и не требуется пользователю.
@@ -16,6 +16,20 @@
 - Feature 061: миллион событий — контрольный масштаб, не лимит.
 
 ## Правила работы агента
+
+- Feature 068 / ADR-0072: offhours показывает applied source/cohort/calendar/period/
+  domain и дополнительные metadata filters. Заголовок — количество текущей выборки,
+  denominator колец после domain/прочих фильтров. Additive domainSummary — общий SR
+  current/vcs/Учёт и breakdown по normalized domain ДО остальных ограничений;
+  администратор подтвердил оба домена в одной актуальной SR. Не смешивать прежние SR.
+  Карточки доменов меняют domain и снимают event drilldown; допустимые прочие
+  условия сохраняются, недоступные нормализуются metadata cascade ДО event query;
+  stale/cancelled intent не перезаписывает навигацию/новые filters. Обычный select
+  тоже работает. Unknown переименован в «Терминалы ВКС в статусе «Учёт», не отвечающие
+  условиям фильтров», но cohort/rules неизменны: это не внешне исключённые устройства.
+  Rings/map/TOP/table/XLSX сохраняют единые filters, XLSX фиксирует обе области итогов.
+  Без нового backend summary текущий denominator не выдавать за общий SR.
+  Только SQL aggregates, без новых записей/переимпорта/XML/vendor requests.
 
 - Feature 067 / ADR-0071: отчёт выбранных действий охватывает JSON/logs/management
   при любом источнике целей, а также сохранение/прерывание/no-change. Только safe

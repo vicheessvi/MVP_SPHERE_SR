@@ -899,6 +899,11 @@ class ReadModel:
         c.execute("CREATE INDEX rm_offhours_event_device ON rm_offhours_events(device,time_kind,day,hour,event_kind,stamp)")
         active="time_kind!='workday'" if time_kind=="all" else "time_kind=?"
         active_args=[] if time_kind=="all" else [time_kind]
+        # Inventory-only baseline: never substitute the selected domain/event cohort for all SR domains.
+        domain_sql,domain_args=self.cte(c,{"current":"yes","category":"vcs","accounted":True})
+        domains=[{"value":row["value"],"label":text(row["label"]) or "Домен не указан","devices":row["devices"]}
+            for row in c.execute(domain_sql+" SELECT norm(domain) value,min(trim(domain)) label,count(*) devices FROM devices GROUP BY norm(domain) ORDER BY norm(domain)",domain_args)]
+        domain_summary={"total":sum(row["devices"] for row in domains),"domains":domains}
         # A narrow temporary scalar projection, not copies of log/source payloads.
         device_sql,device_args=self.cte(c,{**scoped,"period":"all"})
         c.execute("CREATE TEMP TABLE rm_offhours_devices AS "+device_sql+""", counts AS (
@@ -929,6 +934,7 @@ class ReadModel:
             detail_args+=event_args+drill_args
         row_query="SELECT d.* FROM rm_offhours_devices d WHERE "+detail_where+" ORDER BY CASE d.cohort WHEN 'none' THEN 0 WHEN 'once' THEN 1 WHEN 'suspected' THEN 2 WHEN 'repeated' THEN 3 ELSE 4 END,d.reboots DESC,d.name,d.device"
         result={"denominator":c.execute("SELECT count(*) FROM rm_offhours_devices").fetchone()[0],
+            "domainSummary":domain_summary,
             "groups":[{"group":kind,"devices":c.execute("SELECT count(*) FROM rm_offhours_devices WHERE cohort=?",(kind,)).fetchone()[0]} for kind in groups],
             "matchedDevices":c.execute("SELECT count(*) FROM rm_offhours_devices d WHERE "+detail_where,detail_args).fetchone()[0],
             "cells":[dict(row) for row in c.execute("""SELECT s.day,s.hour,count(*) events,count(DISTINCT s.device) devices

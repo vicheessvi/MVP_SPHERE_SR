@@ -55,6 +55,39 @@ class ReadModelTests(unittest.TestCase):
     def view(self, name, filters=None, **kwargs):
         return self.model.view(self.workspace, self.revision, name, filters or {}, **kwargs)
 
+    def test_offhours_domain_totals_and_filtered_event_denominator_are_distinct(self):
+        devices=[]
+        for key,domain,model,status,current,category in (
+                ("a-none","A","TE40","Учёт",True,"vcs"),("a-once","A","TE40","Учёт",True,"vcs"),
+                ("b-once","B","TE40","Учёт",True,"vcs"),("b-unknown","B","RealPresence Group 310","Учёт",True,"vcs"),
+                ("missing","","TE40","Учёт",True,"vcs"),("normal","B","TE40","Норма",True,"vcs"),
+                ("historic","A","TE40","Учёт",False,"vcs"),("controller","B","IPCP Pro 250","Учёт",True,"controller")):
+            devices.append({"id":key,"nameRaw":key,"domain":domain,"modelRaw":model,"manufacturerRaw":"Huawei",
+                "ipNormalized":"192.0.2."+str(10+len(devices)),"category":category,"inCurrentSr":current,"equipmentOverallStatus":status})
+        token=self.model.begin(self.workspace,self.revision,"sr")["token"]
+        self.model.batch(self.workspace,token,"inventoryDevices",devices)
+        self.model.finish(self.workspace,token);self.revision=self.model.bootstrap(self.workspace)["revision"]
+        token=self.model.begin(self.workspace,self.revision,"logs-replace")["token"]
+        self.model.batch(self.workspace,token,"events:te",[{"id":key+"-event","deviceId":key,"ip":devices[index]["ipNormalized"],
+            "kind":kind,"deviceLocalTime":"2026-01-13 19:00:00"} for index,key,kind in ((0,"a-none","confirmed_reboot"),(1,"a-once","power_off"),(2,"b-once","power_off"))])
+        self.model.finish(self.workspace,token,"a"*64);self.revision=self.model.bootstrap(self.workspace)["revision"]
+        filters={"offhoursUntil":"2026-03-01 00:00:00","offhoursGroup":"all"}
+        all_domains=self.view("offhours",filters)
+        self.assertEqual(all_domains["denominator"],5)
+        self.assertEqual(all_domains["domainSummary"]["total"],5)
+        self.assertEqual({row["value"]:row["devices"] for row in all_domains["domainSummary"]["domains"]},{"a":2,"b":2,"":1})
+        for domain,expected_ids,expected_groups in (("A",{"a-none","a-once"},{"none":1,"once":1,"unknown":0}),
+                                                    ("B",{"b-once","b-unknown"},{"none":0,"once":1,"unknown":1})):
+            result=self.view("offhours",{**filters,"domain":domain})
+            self.assertEqual(result["denominator"],2);self.assertEqual(result["domainSummary"]["total"],5)
+            self.assertEqual({row["device"] for row in result["rows"]},expected_ids)
+            counts={row["group"]:row["devices"] for row in result["groups"]}
+            for kind,count in expected_groups.items():self.assertEqual(counts[kind],count)
+            self.assertEqual(sum(row["events"] for row in result["cells"]),2 if domain=="A" else 1)
+            self.assertEqual(len(result["tops"]),1 if domain=="A" else 0)
+        narrowed=self.view("offhours",{**filters,"domain":"b","model":"TE40"})
+        self.assertEqual(narrowed["denominator"],1);self.assertEqual(narrowed["domainSummary"]["total"],5)
+
     def test_only_fragment_observations_never_prove_zero_offhours_shutdowns(self):
         for fragment,kind,expected in ((True,"unknown_start","unknown"),(False,"unknown_start","none"),(True,"power_off","once")):
             token=self.model.begin(self.workspace,self.revision,"logs-replace")["token"]

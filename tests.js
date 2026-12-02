@@ -27,6 +27,9 @@
   const timelineExpected = global.MvpSphereSRTimelineExpectations;
   const baselineExpected = global.MvpSphereSRBaselineExpectations;
   const tests = [];
+  if(typeof require==="function")test("ВКС Учёт: общий итог доменов отделён от выборки, подписи и XLSX согласованы",async()=>{
+    await require("./scripts/test-offhours-domains").run();
+  });
   if (typeof require === "function") test("Отчёт любых выбранных задач различает частичный успех, неясную запись и ошибки сохранения", async () => {
     await require("./scripts/test-polling-report").run();
   });
@@ -3982,7 +3985,7 @@
     await new Promise(resolve=>setTimeout(resolve,40));
     const state=controller.stateFor("reboots");assert(state.offhours);assertEqual(state.filters.period,"2m");assert(state.filters.accounted);
     assertEqual(state.filters.category,"vcs");assertEqual(state.filters.source,"logs");assertEqual(state.filters.offhoursGroup,"none");
-    assert(markup.includes("Одно штатное выключение"));assert(markup.includes("Недостаточно данных"));assert(markup.includes("не доказывает"));
+    assert(markup.includes("Одно штатное выключение"));assert(markup.includes("Терминалы ВКС в статусе «Учёт», не отвечающие условиям фильтров"));assert(markup.includes("не доказывает"));
     assert(markup.includes('data-db-export="offhours"'));assertEqual((markup.match(/data-db-offhours-group=/g)||[]).length,5);
     const from=calls.length;controller.handleClick({closest:()=>({dataset:{dbOffhoursGroup:"once"}})});
     await new Promise(resolve=>setTimeout(resolve,30));assertEqual(state.filters.offhoursGroup,"once");

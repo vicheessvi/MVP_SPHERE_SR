@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix="sphere-real-filters-") as directory:
         model.batch(workspace,token,"inventoryDevices",[{"id":f"synthetic-{i}","nameRaw":f"Synthetic terminal {i}","category":"vcs",
             "manufacturerRaw":"Huawei" if args.offhours or i%2==0 else "Polycom","modelRaw":"TE40" if args.offhours or i%2==0 else "RealPresence Group 310",
             "ipNormalized":f"198.18.{i//250}.{1+i%250}",
-            "domain":f"Domain-{i%10}","locationId":f"loc-{i%100}","inCurrentSr":True,"equipmentOverallStatus":"Учёт",
+            "domain":f"Domain-{i%2 if args.offhours else i%10}","locationId":f"loc-{i%100}","inCurrentSr":True,"equipmentOverallStatus":"Учёт",
             "rawRow":{"description":"x"*512}} for i in range(first,min(first+500,device_count))])
     model.batch(workspace,token,"locations",[{"id":f"loc-{i}","name":f"Synthetic room {i}","address":f"Synthetic address {i%10}"} for i in range(100)])
     model.batch(workspace,token,"srImports",[{"id":"synthetic-sr","rawSha256":"a"*64}])

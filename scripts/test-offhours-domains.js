@@ -1,0 +1,40 @@
+"use strict";
+const assert=require("assert/strict"),db=require("../runtime/db-views"),XLSX=require("../vendor/xlsx.full.min.js");
+global.XLSX=XLSX;
+async function run(){
+  const calls=[],descriptor={route:"reboots",renderer:"reboots",title:"Анализ"};let controller,markup="",downloaded;
+  const summary={total:4,domains:[{value:"a",label:"A",devices:2},{value:"b",label:"B",devices:2}]};
+  const info={domainSummary:summary,denominator:4,matchedDevices:2,rows:[{device:"synthetic",name:"=1+1",domain:"B",cohort:"unknown",confirmed:0,suspected:0,reboots:0}],cells:[],tops:[],groups:[{group:"none",devices:2},{group:"unknown",devices:2}],period:{from:"2026-10-02 00:00:00",toExclusive:"2026-12-02 12:00:00"},calendarVersion:"synthetic-calendar",calendarSource:"synthetic"};
+  const render=()=>{markup=controller.render(descriptor);};
+  controller=db.createController({render,download:bytes=>{downloaded=bytes;},request:async(_action,query)=>{
+    calls.push(query);
+    if(query.name==="facets")return {domains:summary.domains.map(row=>({value:row.value,label:row.label})),categories:[{value:"vcs",label:"ВКС"}],manufacturers:[],models:[{value:"TE40",label:"TE40"}],locations:[],addresses:[],selected:{category:"vcs",...(query.filters.domain?{domain:query.filters.domain}:{}),...(query.filters.model&&!(query.filters.model==="OnlyA"&&query.filters.domain==="b")?{model:query.filters.model}:{})}};
+    return {...info,denominator:query.filters.domain?2:4,groups:[{group:"none",devices:query.filters.domain?1:2},{group:"unknown",devices:query.filters.domain?1:2}],matchedDevices:query.filters.domain?1:2,hasNext:false};
+  }});
+  controller.setRevision({revision:"1:0"});const state=controller.stateFor("reboots");state.offhours=true;state.filters={period:"2m",category:"vcs",source:"logs",accounted:true,offhoursGroup:"unknown",domain:"a",model:"TE40"};render();
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert(markup.includes("Применяемые фильтры:"));for(const label of ["Выгрузка по устройствам SR","Терминалы ВКС в статусе «Учёт»","Производственный календарь",info.period.from,info.period.toExclusive])assert(markup.includes(label));
+  assert(markup.includes("Количество терминалов в статусе «Учёт»"));assert(!markup.includes("Выключения в нерабочее время"));assert(!markup.includes("Недостаточно данных"));
+  assert(markup.includes("Терминалы ВКС в статусе «Учёт», не отвечающие условиям фильтров"));
+  assert(markup.includes("data-offhours-sr-total>4<"));assert(markup.includes("data-offhours-selected-total>2<"));
+  assert.equal((markup.match(/data-db-offhours-group=/g)||[]).length,5);
+  state.deviceId="synthetic";state.filters.day=1;state.filters.hour=18;
+  controller.handleClick({closest:()=>({dataset:{dbOffhoursDomain:"b"}})});
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.equal(state.filters.domain,"b");assert.equal(state.filters.model,"TE40");assert.equal(state.filters.offhoursGroup,"unknown");assert.equal(state.deviceId,undefined);assert.equal(state.filters.day,undefined);assert.equal(state.filters.hour,undefined);
+  assert(calls.some(query=>query.name==="offhours"&&query.filters.domain==="b"));assert(markup.includes("Домен: B"));
+  controller.handleClick({closest:()=>({dataset:{dbExport:"offhours"}})});
+  for(let n=0;!downloaded&&n<100;n++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert(downloaded);const book=XLSX.read(downloaded,{type:"array"}),matrix=XLSX.utils.sheet_to_json(book.Sheets["Нерабочее время"],{header:1}),terms=XLSX.utils.sheet_to_json(book.Sheets["Условия"],{header:1});
+  assert.equal(matrix[1][9],db.OFFHOURS_LABELS.unknown);assert.equal(book.Sheets["Нерабочее время"].A2.t,"s");assert(!book.Sheets["Нерабочее время"].A2.f);
+  assert(terms.some(row=>row[0]==="Всего терминалов Учёт в SR, все домены"&&row[1]===4));assert(terms.some(row=>row[0]==="Терминалов в применённой выборке (100% диаграмм)"&&row[1]===2));
+  assert(calls.filter(query=>query.size===100).every(query=>query.filters.domain==="b"));
+  controller.handleClick({closest:()=>({dataset:{dbOffhoursDomain:""}})});await new Promise(resolve=>setTimeout(resolve,30));assert.equal(state.filters.domain,undefined);assert(markup.includes("data-offhours-selected-total>4<"));
+  state.filters={...state.filters,domain:"a",model:"OnlyA"};render();await new Promise(resolve=>setTimeout(resolve,30));const previous=calls.length;
+  controller.handleClick({closest:()=>({dataset:{dbOffhoursDomain:"b"}})});await new Promise(resolve=>setTimeout(resolve,40));
+  assert.equal(state.filters.domain,"b");assert.equal(state.filters.model,undefined,"Unavailable downstream selections follow the existing cascade");
+  assert(!calls.slice(previous).some(query=>query.name==="offhours"&&query.filters.domain==="b"&&query.filters.model==="OnlyA"),"Results must wait for normalized domain metadata");
+  controller.deactivate();
+  console.log("PASS: applied offhours filters/period, separate SR/domain totals, domain routing and consistent literal XLSX without cohort changes");
+}
+module.exports={run};if(require.main===module)run().catch(error=>{console.error(error.stack);process.exitCode=1;});
