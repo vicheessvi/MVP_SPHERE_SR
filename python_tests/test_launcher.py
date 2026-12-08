@@ -63,7 +63,8 @@ class LauncherTests(unittest.TestCase):
                 file.write_text("synthetic",encoding="utf-8")
             for name in ("runtime/polling-recovery.js","runtime/db-views.js","runtime/log-scan-client.js",
                          "runtime/log-scan-worker.js","runtime/huawei-310-log-events.js","runtime/huawei-300-log-events.js","runtime/vcs-shutdown.js",
-                         "runtime/hostname-policy.js","runtime/hostname-audit.js"):
+                         "runtime/hostname-policy.js","runtime/hostname-audit.js","runtime/project-version-policy.js",
+                         "runtime/project-version-audit.js","runtime/project-version-view.js","runtime/project-xlsx-worker.js"):
                 with self.subTest(resource=name):
                     file=root/name
                     file.unlink()

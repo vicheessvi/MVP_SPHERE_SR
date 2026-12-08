@@ -1,0 +1,136 @@
+(function(root){
+  "use strict";
+  const POLICY=root.MVP_PROJECT_VERSION_POLICY||(typeof require==="function"?require("./project-version-policy"):null);
+  const timeSource=root.MVP_HOSTNAME_AUDIT||(typeof require==="function"?require("./hostname-audit"):null);
+  const lookup=timeSource.lookup;
+  const norm=value=>typeof value==="string"?value.trim().toLowerCase().replace(/ё/g,"е").replace(/\s+/g," "):"";
+  const plain=value=>!!value&&typeof value==="object"&&!Array.isArray(value);
+  const ROLES={main:"Главный контроллер",child:"Дочерний контроллер"};
+  const CHANGES={changed:"Изменилось",unchanged:"Без изменений",first:"Первое значение",unknown:"Не подтверждено"};
+  const REFERENCES={match:"Соответствует эталону",different:"Отличается от эталона",unknown:"Не подтверждено",not_configured:"Эталон не задан"};
+  const REASONS={no_poll:"Нет сопоставленного опроса устройства.",no_observation_in_period:"Нет сопоставленного опроса в выбранном периоде.",unusable_snapshot:"Опрос не разобран или связь с устройством не подтверждена.",read_failed:"Последний опрос не подтвердил чтение данных.",version_unavailable:"Версия проекта отсутствует или имеет неподтверждённый формат.",conflicting_versions:"Источники с одинаковым временем содержат разные значения или статусы.",unknown_time:"Время наблюдения не подтверждено.",known:"Версия прочитана из JSON."};
+  function declared(device,fields,headers){
+    const values=[];
+    for(const key of fields){const item=lookup(device,[key]);if(item.conflict)return null;if(item.present&&norm(item.value))values.push(norm(item.value));}
+    for(const key of headers){const item=lookup(device,["rawRow",key]);if(item.conflict)return null;if(item.present&&norm(item.value))values.push(norm(item.value));}
+    return new Set(values).size>1?null:values[0]||"";
+  }
+  function controllerRole(device){
+    if(!plain(device))return "";
+    const cls=declared(device,POLICY.classFields,POLICY.classHeaders);if(cls===POLICY.mainClass)return "main";
+    return cls===POLICY.childClass&&declared(device,POLICY.typeFields,POLICY.typeHeaders)===POLICY.childType?"child":"";
+  }
+  function versionValue(raw){
+    if(plain(raw)){
+      if(Object.keys(raw).some(key=>!["result","meta"].includes(key.toLowerCase())))return null;
+      const meta=lookup(raw,["meta"]),result=lookup(raw,["result"]);
+      if(meta.conflict||meta.present&&!plain(meta.value)||result.conflict||!result.present)return null;
+      raw=result.value;
+    }
+    if(typeof raw==="number"){if(!Number.isFinite(raw)||Number.isInteger(raw)&&!Number.isSafeInteger(raw))return null;raw=String(raw);}
+    if(typeof raw!=="string")return null;
+    raw=raw.trim();return raw&&raw.length<=POLICY.maxVersionLength&&!/[\x00-\x1f\x7f]/.test(raw)?raw:null;
+  }
+  function assessRecord(record){
+    const data=plain(record?.normalizedData)?record.normalizedData:{};
+    const read=record?.parseStatus==="parsed"&&record?.matchStatus==="matched"&&(record.pollStatus==="success"||record.operationalStatus==="success"||data.ok===true||["success","partial"].includes(data.pollingDiagnostics?.jsonStatus));
+    const project=lookup(data,POLICY.projectPath),firmware=lookup(data,POLICY.firmwarePath);
+    const value=read&&!project.conflict?versionValue(project.value):null,fw=read&&!firmware.conflict?versionValue(firmware.value):null;
+    const reason=record?.parseStatus!=="parsed"||record?.matchStatus!=="matched"?"unusable_snapshot":!read?"read_failed":project.conflict?"conflicting_versions":value===null?"version_unavailable":"known";
+    return {readState:value===null?"unknown":"known",reason,projectVersion:value,firmwareVersion:fw,signature:JSON.stringify([reason,value,fw]),sourcePath:POLICY.projectPath.join(" → ")+(plain(project.value)?" → result":"")};
+  }
+  const invalid=()=>{throw Object.assign(new Error("db_filter_invalid"),{safeCode:"db_filter_invalid"});};
+  function filtersFor(input={}){
+    if(!plain(input))return invalid();
+    const f={...input,controllerRole:input.controllerRole||"all",period:input.period||"all",mode:input.mode||"latest",change:input.change||"all",referenceGroup:input.referenceGroup||"all",versionSelection:input.versionSelection||"all"};
+    for(const value of Object.values(f))if(value!==undefined&&value!==null&&(typeof value!=="string"||value.length>512))return invalid();
+    if(f.vip==="all")delete f.vip;if(f.vip&&!["yes","no"].includes(f.vip))return invalid();if(f.detailChange&&f.detailChange!=="first")return invalid();
+    for(const [key,allowed]of [["controllerRole",["all","main","child"]],["mode",["latest","history"]],["change",["all","changed","unchanged"]],["referenceGroup",["all","match","different","unknown"]],["versionSelection",["all","exact","other","unknown"]],["period",["all","today","7d","30d","90d","180d","365d","custom"]]])if(!allowed.includes(f[key]))return invalid();
+    for(const key of ["firmwareVersion","referenceProjectVersion","projectVersion"])if(f[key]){const value=versionValue(f[key]);if(value===null)return invalid();f[key]=value;}
+    if(f.referenceProjectVersion&&!norm(f.model)||f.referenceGroup!=="all"&&!f.referenceProjectVersion||f.versionSelection==="exact"&&!f.projectVersion)return invalid();
+    return f;
+  }
+  function resolvePeriod(filters={}){
+    const f=filtersFor(filters),asOf=timeSource.normalizedAt(f.asOf||new Date().toISOString());if(!asOf)return invalid();
+    let from=null,toExclusive=null;
+    if(f.period==="custom"){
+      const date=value=>{if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return invalid();const number=Date.parse(value+"T00:00:00Z");if(!Number.isFinite(number)||new Date(number).toISOString().slice(0,10)!==value)return invalid();return number;};
+      const first=date(f.dateFrom),last=date(f.dateTo);if(first>last)return invalid();from=new Date(first).toISOString();toExclusive=new Date(last+86400000).toISOString();
+    }else if(f.period!=="all"){
+      const now=Date.parse(asOf);from=new Date(f.period==="today"?Date.parse(asOf.slice(0,10)+"T00:00:00Z"):now-Number(f.period.slice(0,-1))*86400000).toISOString();toExclusive=asOf;
+    }
+    return {id:f.period,from,toExclusive,asOf,timeZone:"UTC"};
+  }
+  function metadata(data,f){
+    const locations=new Map((data.locations||[]).map(row=>[row.id,row]));
+    return (data.devices||data.inventoryDevices||[]).filter(device=>device.inCurrentSr!==false&&controllerRole(device)).map(device=>{
+      const location=locations.get(device.locationId)||{};
+      return {id:device.id,name:device.nameRaw||device.modelRaw||"Без имени",role:controllerRole(device),manufacturer:device.manufacturerRaw||device.manufacturerNormalized||"",model:device.modelRaw||device.model||"",domain:device.domain||"",locationId:device.locationId||"",locationName:location.name||"",address:location.address||"",ip:device.ipNormalized||device.ipRaw||"",mac:device.macNormalized||device.macRaw||"",vip:!!(device.deviceVip||location.vip),serial:device.serialNumber||"",inventory:device.inventoryNumber||""};
+    }).filter(row=>matchesMetadata(row,f));
+  }
+  function matchesMetadata(row,f){
+    if(f.controllerRole&&f.controllerRole!=="all"&&row.role!==f.controllerRole)return false;
+    if(["domain","manufacturer","model","locationId","address"].some(key=>f[key]&&norm(row[key])!==norm(f[key])))return false;
+    if(f.vip&&row.vip!==(f.vip==="yes"))return false;
+    if(f.search){const search=norm(f.search),haystack=norm([row.name,row.model,row.manufacturer,row.ip,row.mac,row.domain,row.locationName,row.address,row.serial,row.inventory].join(" ")),compact=search.replace(/[^a-f0-9]/g,"");if(!haystack.includes(search)&&!(/^[a-f0-9:.\-\s]{4,32}$/.test(search)&&compact.length>=4&&String(row.mac).toLowerCase().replace(/[^a-f0-9]/g,"").includes(compact)))return false;}
+    return true;
+  }
+  function frames(records){
+    const groups=new Map();
+    for(const record of records){const time=timeSource.snapshotTime(record),key=time.at||"unknown:"+record.id;const item={record,time,audit:assessRecord(record)};if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
+    const output=[];
+    for(const candidates of groups.values()){
+      const strength=Math.max(...candidates.map(item=>item.time.strength)),best=candidates.filter(item=>item.time.strength===strength).sort((a,b)=>String(a.record.id)<String(b.record.id)?-1:1),chosen=best.at(-1);
+      let state={...chosen.audit};if(!chosen.time.at||new Set(best.map(item=>item.audit.signature)).size>1)state={...state,readState:"unknown",reason:chosen.time.at?"conflicting_versions":"unknown_time",projectVersion:null,firmwareVersion:null};
+      output.push({...state,at:chosen.time.at,timeBasis:chosen.time.strength?"payload_observation":chosen.time.basis,snapshotId:chosen.record.id,filename:chosen.record.sourceRelativePath||chosen.record.filename||"",sourceCount:best.length});
+    }
+    output.sort((a,b)=>a.at<b.at?-1:a.at>b.at?1:String(a.snapshotId)<String(b.snapshotId)?-1:1);
+    let previous=null;
+    for(const row of output){Object.assign(row,{previousVersion:previous?.projectVersion??null,previousAt:previous?.at||"",previousSnapshotId:previous?.snapshotId||null,previousFilename:previous?.filename||"",change:row.readState!=="known"?"unknown":!previous?"first":previous.projectVersion===row.projectVersion?"unchanged":"changed"});if(row.readState==="known")previous=row;}
+    return output;
+  }
+  const inPeriod=(row,period)=>!period.from&&!period.toExclusive||!!row.at&&(!period.from||row.at>=period.from)&&(!period.toExclusive||row.at<period.toExclusive);
+  function collect(data,f,period){
+    const devices=metadata(data,f),histories=new Map(),history=[],latest=[];
+    for(const row of data.pollingResults||[]){if(!row.deviceId)continue;if(!histories.has(row.deviceId))histories.set(row.deviceId,[]);histories.get(row.deviceId).push(row);}
+    for(const device of devices){const found=frames(histories.get(device.id)||[]).filter(row=>inPeriod(row,period));
+      for(const row of found)history.push({...device,...row});
+      latest.push({...device,...(found.at(-1)||{at:"",timeBasis:"unavailable",snapshotId:null,filename:"",sourceCount:0,projectVersion:null,firmwareVersion:null,previousVersion:null,previousAt:"",previousSnapshotId:null,previousFilename:"",change:"unknown",readState:"unknown",reason:f.period==="all"?"no_poll":"no_observation_in_period",sourcePath:POLICY.projectPath.join(" → ")})});
+    }
+    const apply=row=>({...row,referenceStatus:!f.referenceProjectVersion?"not_configured":row.readState!=="known"?"unknown":row.projectVersion===f.referenceProjectVersion?"match":"different"});
+    return {baseControllers:devices.length,history:history.map(apply),latest:latest.map(apply)};
+  }
+  function summarize(latest,f){
+    const counts=Object.fromEntries(Object.keys(CHANGES).map(key=>[key,0])),refs={match:0,different:0,unknown:0},roles={main:0,child:0},versions=new Map();
+    for(const row of latest){counts[row.change]+=1;roles[row.role]+=1;if(f.referenceProjectVersion)refs[row.referenceStatus]+=1;if(row.readState==="known")versions.set(row.projectVersion,(versions.get(row.projectVersion)||0)+1);}
+    const sorted=[...versions].sort((a,b)=>b[1]-a[1]||(a[0]<b[0]?-1:1)),top=sorted.slice(0,6),versionGroups=top.map(([value,devices])=>({selection:"exact",value,label:value,devices}));
+    if(sorted.length>6)versionGroups.push({selection:"other",value:"",label:"Другие версии",devices:sorted.slice(6).reduce((sum,item)=>sum+item[1],0)});
+    if(counts.unknown)versionGroups.push({selection:"unknown",value:"",label:"Не подтверждено",devices:counts.unknown});
+    return {changes:counts,references:refs,roles,versionGroups,topVersions:top.map(item=>item[0])};
+  }
+  function rowMatches(row,f,topVersions){
+    if(f.detailChange&&row.change!==f.detailChange)return false;
+    if(f.change!=="all"&&row.change!==f.change)return false;
+    if(f.referenceGroup!=="all"&&row.referenceStatus!==f.referenceGroup)return false;
+    if(f.versionSelection==="exact"&&row.projectVersion!==f.projectVersion||f.versionSelection==="unknown"&&row.readState!=="unknown"||f.versionSelection==="other"&&(row.readState!=="known"||topVersions.includes(row.projectVersion)))return false;
+    return true;
+  }
+  function buildView(data,query={}){
+    const f=filtersFor(query.filters||{}),period=resolvePeriod(f),scope=collect(data,f,period),latest=scope.latest.filter(row=>!f.firmwareVersion||row.firmwareVersion===f.firmwareVersion),summary=summarize(latest,f);
+    const rows=(f.mode==="history"?scope.history:scope.latest).filter(row=>(!f.firmwareVersion||row.firmwareVersion===f.firmwareVersion)&&rowMatches(row,f,summary.topVersions));
+    rows.sort((a,b)=>a.at>b.at?-1:a.at<b.at?1:a.name<b.name?-1:a.name>b.name?1:String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:String(a.snapshotId||a.id)<String(b.snapshotId||b.id)?-1:1);
+    const page=query.page||0,size=query.size||50;if(!Number.isSafeInteger(page)||page<0||!Number.isSafeInteger(size)||size<1||size>100)return invalid();
+    const firmwareVersions=[...new Set((f.mode==="history"?scope.history:scope.latest).map(row=>row.firmwareVersion).filter(value=>value!==null))].sort().map(value=>({value,label:value}));
+    return {ruleVersion:POLICY.ruleVersion,mode:f.mode,period,denominator:latest.length,baseControllers:scope.baseControllers,summary,firmwareVersions,referenceVersion:f.referenceProjectVersion||"",total:rows.length,matchedDevices:new Set(rows.map(row=>row.id)).size,rows:rows.slice(page*size,(page+1)*size).map(({signature,...row})=>row),hasNext:rows.length>(page+1)*size};
+  }
+  function buildFacets(data,filters={}){
+    const f=filtersFor({...filters,referenceProjectVersion:"",referenceGroup:"all"}),base={controllerRole:f.controllerRole,search:f.search||"",vip:f.vip||""},result={},selected={controllerRole:f.controllerRole};
+    for(const [key,name]of [["domain","domains"],["manufacturer","manufacturers"],["model","models"],["locationId","locations"],["address","addresses"]]){
+      const values=new Map();for(const row of metadata(data,base)){const value=norm(row[key]);if(value)values.set(value,{value,label:key==="locationId"?row.locationName||row[key]:row[key],...(key==="locationId"?{address:row.address}:{})});}
+      result[name]=[...values.values()].sort((a,b)=>a.label.localeCompare(b.label,"ru"));const choice=norm(f[key]);if(choice&&values.has(choice)){selected[key]=choice;base[key]=choice;}
+    }
+    return {...result,selected};
+  }
+  const api={POLICY,ROLES,CHANGES,REFERENCES,REASONS,norm,controllerRole,versionValue,assessRecord,observationTime:timeSource.snapshotTime,filtersFor,resolvePeriod,matchesMetadata,frames,buildView,buildFacets};
+  root.MVP_PROJECT_VERSION_AUDIT=api;if(typeof module==="object"&&module.exports)module.exports=api;
+})(globalThis);

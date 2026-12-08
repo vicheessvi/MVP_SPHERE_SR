@@ -1,6 +1,7 @@
 (function (root) {
   "use strict";
   const HOSTNAME=root.MVP_HOSTNAME_AUDIT||(typeof require==="function"?require("./hostname-audit"):null);
+  const PROJECT_VIEW=root.MVP_PROJECT_VERSION_VIEW||(typeof require==="function"?require("./project-version-view"):null);
   const KIND_LABELS = { confirmed_reboot: "Перезагрузки", power_off: "Штатные выключения",
     suspected_power_loss: "Предполагаемые паузы", unknown_start: "Причина запуска неизвестна", start_after_shutdown: "Запуски после выключения" };
   const OFFHOURS_LABELS={none:"Выключения не зафиксированы",once:"Одно штатное выключение",repeated:"Два и более штатных выключения",suspected:"Только предполагаемые паузы",unknown:"Терминалы ВКС в статусе «Учёт», не отвечающие условиям фильтров"};
@@ -13,6 +14,7 @@
   const parse = (body) => { try { return JSON.parse(body || "{}"); } catch { return {}; } };
 
   function createController(options) {
+    const project=PROJECT_VIEW?.createController(options);let projectActive=false;
     let revision = null, generation = 0, activeKey = "", activeDescriptor = null, controller=null;
     let bootstrap = null,facetInputTimer=null;
     const states = new Map(), cache = new Map(), pending = new Map();
@@ -20,10 +22,12 @@
     const dimensions=["domain","category","manufacturer","model","locationId","address"];
     function cancelDomainChange(state){if(state.domainChangeToken){state.domainChangeToken=null;state.applyingFilters=false;delete state.draftFilters;}}
     const stateFor = (route) => {
+      if(route==="project-versions"&&project)return project.state;
       if (!states.has(route)) states.set(route, { filters: { period: "all",source:"logs" }, page: 0, kind: "confirmed_reboot", table: "events" });
       return states.get(route);
     };
     function setRevision(info) {
+      project?.setRevision(info);
       for(const state of states.values())cancelDomainChange(state);
       if(facetInputTimer){clearTimeout(facetInputTimer);facetInputTimer=null;}
       for(const entry of new Set(facetCache.values())){entry.cancelled=true;entry.controller?.abort();}
@@ -156,13 +160,14 @@
       }, 0);
     }
     function publish(){if(!options.update?.())options.render();}
-    function deactivate(){
+    function deactivateGeneric(){
       for(const state of states.values())cancelDomainChange(state);
       if(facetInputTimer){clearTimeout(facetInputTimer);facetInputTimer=null;}
       if(!activeKey)return;
       controller?.abort();controller=null;generation+=1;activeKey="";activeDescriptor=null;pending.clear();
       for(const [key,view] of cache)if(view.loading)cache.delete(key);
     }
+    function deactivate(){deactivateGeneric();projectActive=false;project?.deactivate();}
     function ring(title, count, total, color, attrs) {
       const fraction = total ? Math.min(100, Math.max(0, Number(count || 0) / total * 100)) : 0;
       return `<button type="button" class="db-ring-card" ${attrs}><span class="db-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" fill="none" stroke="#e4eaf3" stroke-width="9"/><circle cx="50" cy="50" r="42" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(fraction*2.639).toFixed(2)} 264" transform="rotate(-90 50 50)"/></svg><span><b>${number(count)}</b><small>из ${number(total)}</small></span></span><span><strong>${escape(title)}</strong><small>${fraction.toFixed(1)}% выбранных устройств</small></span></button>`;
@@ -343,6 +348,11 @@
     }
     function render(descriptor) {
       if (!revision) return "";
+      if(descriptor.renderer==="project-versions"){
+        if(!project)return '<section class="db-empty"><h2>Обновите модуль анализа проектов</h2><p>Загрузите проект целиком. Исходные данные не изменены.</p></section>';
+        if(!projectActive){deactivateGeneric();projectActive=true;}return project.render(descriptor);
+      }
+      if(projectActive){projectActive=false;project.deactivate();}
       activeDescriptor = descriptor;
       const state = stateFor(descriptor.route);
       if (descriptor.category) state.filters.category = descriptor.category;
@@ -383,9 +393,10 @@
         ${state.deviceId && descriptor.renderer!=="reboots" ? '<button type="button" class="text-button" data-db-clear-device>← Все устройства</button>' : ""}
         ${content}<footer class="db-query-footnote">Данные выдаются страницами. ${data.loading?"Запрос выполняется; навигация доступна.":"Можно изменить фильтры или открыть другой модуль."}</footer></section></div>`;
     }
-    function refresh() { controller?.abort();controller=typeof root.AbortController==="function"?new root.AbortController():null;
+    function refresh() { if(projectActive){project.refresh();return;}controller?.abort();controller=typeof root.AbortController==="function"?new root.AbortController():null;
       cache.delete(activeKey); pending.delete(activeKey); generation += 1; options.render(); }
     function handleClick(target) {
+      if(projectActive)return project.handleClick(target);
       const button = target.closest("[data-db-kind],[data-db-cell],[data-db-page],[data-db-reset],[data-db-retry],[data-db-device],[data-db-clear-device],[data-db-clear-cell],[data-db-site],[data-db-export],[data-db-duration],[data-db-dimension],[data-db-clear-slice],[data-db-facets-retry],[data-db-offhours],[data-db-offhours-group],[data-db-offhours-domain],[data-db-hostname-group]");
       if (!button || !activeDescriptor) return false;
       const state = stateFor(activeDescriptor.route), d = button.dataset;
@@ -436,6 +447,7 @@
       refresh(); return true;
     }
     function handleSubmit(form) {
+      if(projectActive)return project.handleSubmit(form);
       if (!form.matches("[data-db-filters]") || !activeDescriptor) return false;
       const descriptor=activeDescriptor,state = stateFor(descriptor.route);
       const values={...(state.draftFilters||state.filters),...Object.fromEntries(new FormData(form))};
@@ -450,6 +462,7 @@
       return true;
     }
     function handleChange(element,form){
+      if(projectActive)return project.handleChange(element,form);
       if(!form?.matches("[data-db-filters]")||!activeDescriptor)return false;
       const state=stateFor(activeDescriptor.route);
       if(state.applyingFilters)return true;

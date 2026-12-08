@@ -1,5 +1,28 @@
 # Карта контекста
 
+## Feature 070 — версии проектов главных и дочерних контроллеров
+
+- `specs/070-controller-project-analytics/`, ADR-0074: module-only SR roles,
+  latest/history, firmware filter, model project reference, rings and all-row XLSX.
+- `runtime/project-version-policy.js`/`project-version-audit.js`: shared policy,
+  role/source/time readers, pure manual reference, chronology/unknown/drilldown.
+- `mvp_runtime/project_versions.py`: compact TEMP scopes over bound JSON, indexed
+  latest/previous, range history, page provenance. Old scalar columns fast path
+  never substitutes invalid original values; wrappers decoded from safe payload.
+- `runtime/project-version-view.js`: dedicated state/facets/latest/history/charts/
+  export, delegated through db-views lifecycle. `app.js` shares bounded manual
+  session revision, dispatch and four event gates, not operational-plan fields.
+- `mvp_runtime/project_exports.py`: ephemeral prepared scalar export scopes on
+  owning daemon threads. Main DB read lock released; pages <=100 and final verify
+  use fresh revision guard. No raw/source copy or persistent data; idle/close cleanup.
+- `runtime/project-xlsx-worker.js`: fixed local SheetJS, incremental worksheet
+  construction, literal cells, format row-capacity split, off-main-thread ZIP.
+- Checks: `test_project_versions.py`, `scripts/test-project-versions.js`,
+  `check-project-versions-ui.py/.js` (real isolated API/SQLite/browser and file://,
+  roles/filters/model reference/rings/XLSX/cancel, source fingerprint unchanged).
+  `--scale --events 1000000`: 26k controllers, 39k observations, unrelated event
+  independence. Old child category conflicts are not repaired by guessed IP.
+
 ## Feature 069 — сетевой Host Name и строгие префиксы
 
 - `specs/069-hostname-prefix-control/`, ADR-0073: семь категорий текущей SR,

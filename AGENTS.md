@@ -4,7 +4,7 @@
 
 Проект подготовлен к дальнейшему редактированию через ИИ-агента и GitHub SpecKit.
 
-- Видение: `docs/project-vision.md`. Текущая feature: `specs/069-hostname-prefix-control/`; DB-first архитектура feature 061 сохраняется.
+- Видение: `docs/project-vision.md`. Текущая feature: `specs/070-controller-project-analytics/`; DB-first архитектура feature 061 сохраняется.
 - Интерфейс: Windows, HTML5, CSS3, Vanilla JavaScript, browser File/System Access API, vendored SheetJS CE 0.20.3.
 - Production runtime автоматического опроса: установленный Python 3.11+ и только стандартная библиотека; `START_MVP_SPHERE_SR.py` открывает авторизованную loopback-сессию.
 - Node.js используется только при разработке для JavaScript regression/reference checks и не требуется пользователю.
@@ -16,6 +16,29 @@
 - Feature 061: миллион событий — контрольный масштаб, не лимит.
 
 ## Правила работы агента
+
+- Feature 070 / ADR-0074: project-versions renderer использует отдельный readonly
+  project-analytics/project-facets контур, не generic event/inventory фильтры/export.
+  Только текущая SR: main=equipmentType controller, child=device + modelType
+  Контроллер; rawRow aliases включая Тип/Тим в shared project-version-policy.js.
+  Глобальную category (у child она может быть other), polling и writes не менять.
+  Rejected category_conflict/candidateIds/IP не дают принятой привязки: no_data,
+  без переассоциации старых JSON. Уже bound child анализируется нормально.
+  Project/Firmware Version scalar или one-level meta/result читаются из safe payload;
+  old empty r.project/r.fw не доказательство отсутствия. Latest выбирается до успеха/
+  firmware, previous known до row filters и может предшествовать периоду. Payload
+  observation UTC, иначе limited file time; equal-time conflict unknown, duplicates
+  collapse. Failed read не заменяется старым успехом; first/unknown != unchanged.
+  Эталон — проект одной модели, фильтр прошивки отдельно; model reset снимает эталон.
+  Rings считают latest devices до drilldown, история — наблюдения, области подписаны.
+  SQL TEMP scopes/partial time index/pages<=100, никакого full restore/event scan.
+  XLSX: all rows + summary/conditions/provenance, fixed workspace/revision/asOf,
+  incremental sheets/literal strings, Worker compression/cancel/progress. Prepared
+  export uses own-thread SQLite TEMP scalar cache, releases main read transaction;
+  pages and final verify check current revision, close survives stale revision but
+  keeps workspace/admin/Origin/CSRF gates. Two concurrent cached exports is a
+  resource guard, not a row/database limit; idle120s/source switch/server close
+  removes them. Excel row capacity splits sheets, not data. No source/record writes.
 
 - Feature 069 / ADR-0073: контроль только сетевого Host Name по последнему JSON
   текущего SR-устройства, не Site Name/System Name/имени SR. Для ВКС строго VKS-,

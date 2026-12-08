@@ -56,6 +56,7 @@
   const CREDENTIAL_POOL = global.MVP_CREDENTIAL_POOL || (typeof module === "object" && module.exports ? require("./runtime/credential-pool") : null);
   const POLLING_REPORT = global.MVP_POLLING_REPORT || (typeof module === "object" && module.exports ? require("./runtime/polling-report") : null);
   const HOSTNAME_AUDIT = global.MVP_HOSTNAME_AUDIT || (typeof require === "function" ? require("./runtime/hostname-audit") : null);
+  const PROJECT_AUDIT = global.MVP_PROJECT_VERSION_AUDIT || (typeof require === "function" ? require("./runtime/project-version-audit") : null);
   if (!CREDENTIAL_POOL) throw new Error("Модуль проверки учётных данных не загружен");
   const TE_LOG_EVENTS = global.MVP_HUAWEI_TE_LOG_EVENTS || (typeof module === "object" && module.exports ? require("./runtime/huawei-te-log-events") : null);
   if (!TE_LOG_EVENTS) throw new Error("Модуль анализа логов Huawei TE не загружен");
@@ -6906,10 +6907,10 @@
     helpTopicId: null
   };
   const rebootAnalyticsCache = createRebootAnalyticsCache();
-  let hostnameManualState=null,hostnameManualRevision=0;
+  let manualAnalyticsState=null,manualAnalyticsRevision=0;
   let operationTimer=null,operationSequence=0,importProgressLastRender=0;
   const dbViews = global.MVP_DB_VIEWS?.createController?.({
-    request: (action,data,options)=>!ui.dbMode&&["hostname","hostname-overview","facets"].includes(data?.name)?manualHostnameRequest(data):dbRequest(action,data,options),
+    request: (action,data,options)=>!ui.dbMode&&["project-analytics","project-facets","project-export","project-export-close","project-export-verify"].includes(data?.name)?manualProjectRequest(data):!ui.dbMode&&["hostname","hostname-overview","facets"].includes(data?.name)?manualHostnameRequest(data):dbRequest(action,data,options),
     render,
     update: updateDatabasePanel,
     updateFilters: updateDatabaseFilters,
@@ -6918,7 +6919,7 @@
     hostnameLabels:Object.fromEntries(EQUIPMENT_CATEGORY_CATALOG.map(item=>[item.id,item.title])),
     sourceIdentity:()=>ui.adminAccess?.adminUnlocked===true&&ui.workspaceStatus?.status==="ready"?JSON.stringify([ui.workspaceStatus.workspaceId,ui.workspaceStatus.path]):null,
     reload: async()=>{
-      if(!ui.dbMode){prepareManualHostname(true);render();return;}
+      if(!ui.dbMode){prepareManualAnalytics(true);render();return;}
       try {
         await activateDatabase();
         if(!ui.inventoryBusy&&!ui.logImportBusy)ui.dbPendingWrite=null;
@@ -7034,10 +7035,17 @@
       body:JSON.stringify({...data,action,workspace:ui.workspaceStatus?.workspaceId}),operationLabel:action==="view"&&data.name==="facets"?"Загрузка списков фильтров SR":labels[action]||"Операция рабочей базы",...options });
   }
 
-  function prepareManualHostname(force=false){
-    if(force||hostnameManualState!==state||!String(dbViews.revision||"").startsWith("session:")){hostnameManualState=state;hostnameManualRevision+=1;dbViews.setRevision({revision:"session:"+hostnameManualRevision,manual:true});}
+  function prepareManualAnalytics(force=false){
+    if(force||manualAnalyticsState!==state||!String(dbViews.revision||"").startsWith("session:")){manualAnalyticsState=state;manualAnalyticsRevision+=1;dbViews.setRevision({revision:"session:"+manualAnalyticsRevision,manual:true});}
   }
-  function isHostnameRoute(){return ["hostname","hostname-overview"].includes(MODULE_CATALOG.find(item=>item.route===ui.route)?.renderer);}
+  function isBoundedManualRoute(){return ["hostname","hostname-overview","project-versions"].includes(MODULE_CATALOG.find(item=>item.route===ui.route)?.renderer);}
+  async function manualProjectRequest(query){
+    if(query.name==="project-export-close")return {closed:true};
+    if(query.name==="project-export-verify")return {verified:true,revision:query.revision};
+    await cooperativeBrowserYield();
+    const data={devices:state.inventoryDevices,locations:state.locations,pollingResults:state.pollingResults};
+    return {...(query.name==="project-facets"?PROJECT_AUDIT.buildFacets(data,query.filters):PROJECT_AUDIT.buildView(data,query)),revision:query.revision,page:query.page,pageSize:query.size};
+  }
   function manualHostnameDevices(filters={}){
     const locations=new Map(state.locations.map(item=>[item.id,item]));
     return state.inventoryDevices.filter(device=>{
@@ -7082,7 +7090,7 @@
     const next=template.content.querySelector("[data-db-panel]");
     if(!next)return false;
     panel.replaceWith(next);
-    if(descriptor.renderer==="hostname")updateDatabaseFilters(template.innerHTML);
+    if(["hostname","project-versions"].includes(descriptor.renderer))updateDatabaseFilters(template.innerHTML);
     return true;
   }
 
@@ -7095,6 +7103,9 @@
     for(const select of next.querySelectorAll("select")){
       const target=form.elements.namedItem(select.name);
       if(target){target.innerHTML=select.innerHTML;target.disabled=select.disabled;target.value=select.value;}
+    }
+    if(next.matches?.("[data-project-filters]"))for(const control of next.querySelectorAll("input")){
+      const target=form.elements.namedItem(control.name);if(target){if(target.value!==control.value)target.value=control.value;target.disabled=control.disabled;}
     }
     const status=form.querySelector(".db-filter-state");
     if(status)status.textContent=next.querySelector(".db-filter-state")?.textContent||"";
@@ -8021,9 +8032,9 @@
     if (ui.dbMode && ["dashboard","reboots","project-versions","firmware-versions","connection-errors","equipment","inventory","hostname","hostname-overview"].includes(descriptor.renderer)) {
       return dbViews.render({ ...descriptor, category: descriptor.category||INVENTORY_ROUTE[descriptor.route]?.category });
     }
-    if(["hostname","hostname-overview"].includes(descriptor.renderer)){
-      if(!HOSTNAME_AUDIT||!dbViews)return '<section class="card warning-panel"><h1>Нужно обновить модуль Host Name</h1><p>Обновите проект целиком; исходные данные не изменены.</p></section>';
-      prepareManualHostname();return dbViews.render({...descriptor,category:descriptor.category});
+    if(["hostname","hostname-overview","project-versions"].includes(descriptor.renderer)){
+      if(!(descriptor.renderer==="project-versions"?PROJECT_AUDIT:HOSTNAME_AUDIT)||!dbViews)return '<section class="card warning-panel"><h1>Нужно обновить модуль аналитики</h1><p>Обновите проект целиком; исходные данные не изменены.</p></section>';
+      prepareManualAnalytics();return dbViews.render({...descriptor,category:descriptor.category});
     }
     if(ui.dbMode && !(descriptor.renderer==="upload"&&ui.dbSourcesVisible))dbViews.deactivate();
     if (ui.dbMode && descriptor.renderer==="upload" && ui.dbOperationalRevision!==dbViews.revision) {
@@ -9313,7 +9324,7 @@
       try{await activateDatabase();await loadOperationalContext();}catch{setMessage("Не удалось подтвердить рабочую базу. Проверьте выбранную папку.","error");render();}
       return;
     }
-    if ((ui.dbMode||isHostnameRoute()) && dbViews?.handleClick(event.target)) return;
+    if ((ui.dbMode||isBoundedManualRoute()) && dbViews?.handleClick(event.target)) return;
     if (event.target.closest("[data-admin-lock]")) {
       try {
         await runtimeRequest("/api/admin/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
@@ -9912,7 +9923,7 @@
     const reportForm=event.target.closest("[data-report-filters]");
     if(reportForm){event.preventDefault();pollingReports?.handleSubmit(reportForm);return;}
     const dbForm = event.target.closest("[data-db-filters]");
-    if ((ui.dbMode||isHostnameRoute()) && dbForm) { event.preventDefault(); dbViews.handleSubmit(dbForm); return; }
+    if ((ui.dbMode||isBoundedManualRoute()) && dbForm) { event.preventDefault(); dbViews.handleSubmit(dbForm); return; }
     const adminForm = event.target.closest("[data-admin-access-form]");
     if (adminForm) {
       event.preventDefault();
@@ -10701,7 +10712,7 @@
     }
     if(pollingReports?.handleChange(event.target))return;
     const dbFilterForm=event.target.closest("[data-db-filters]");
-    if((ui.dbMode||isHostnameRoute())&&dbFilterForm){dbViews.handleChange(event.target,dbFilterForm);return;}
+    if((ui.dbMode||isBoundedManualRoute())&&dbFilterForm){dbViews.handleChange(event.target,dbFilterForm);return;}
     const pollingPlanForm = event.target.closest("[data-polling-plan-form]");
     if (pollingPlanForm && ui.managementTargetBusy) { render(); return; }
     if(pollingPlanForm&&POLLING_WRITE_FIELDS.includes(event.target.name)){
@@ -10834,7 +10845,7 @@
 
   function handleInput(event) {
     const dbFilterForm=event.target.closest("[data-db-filters]");
-    if((ui.dbMode||isHostnameRoute())&&dbFilterForm&&event.target.tagName==="INPUT"&&event.target.type!=="checkbox"){
+    if((ui.dbMode||isBoundedManualRoute())&&dbFilterForm&&event.target.tagName==="INPUT"&&event.target.type!=="checkbox"){
       dbViews.handleChange(event.target,dbFilterForm);return;
     }
     const pollingPlanForm = event.target.closest("[data-polling-plan-form]");

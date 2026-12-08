@@ -219,6 +219,26 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status,400)
         self.assertEqual(json.loads(body)["error"],"workspace_db_first_required")
 
+    def test_project_queries_and_export_keep_admin_origin_and_revision_gates(self) -> None:
+        from mvp_runtime.read_model import ReadModel
+        selected=Path(self.harness.admin_dir.name)/"project-query-workspace";selected.mkdir()
+        store=WorkspaceStore(Path(self.harness.admin_dir.name)/"project-query-locator.json",self.harness.server.state.project_root)
+        self.harness.server.state.workspace_store=store;workspace=store.select(selected)["workspaceId"];model=ReadModel(store);model.prepare(workspace)
+        revision=model.bootstrap(workspace)["revision"];cookie,csrf=self.harness.session(unlock=False)
+        headers=self._mutation_headers(cookie,csrf,**{"Content-Type":"application/json"})
+        names=("project-analytics","project-facets","project-export","project-export-verify","project-export-close")
+        def body(name,rev=revision):return json.dumps({"workspace":workspace,"action":"view","revision":rev,"name":name,"filters":{"exportId":"synthetic-guard"},"size":100})
+        for name in names:
+            self.assertEqual(self.harness.request("POST","/api/workspace/db",headers=headers,body=body(name))[0],403)
+        self.harness.request("POST","/api/admin/setup",headers=headers,body=json.dumps({"username":"synthetic-admin","password":"SYNTHETIC-ADMIN-PASSWORD-123"}))
+        for name in names:
+            self.assertEqual(self.harness.request("POST","/api/workspace/db",headers={"Cookie":cookie},body=body(name))[0],403)
+        status,_,response=self.harness.request("POST","/api/workspace/db",headers=headers,body=body("project-export"))
+        self.assertEqual(status,200,response);self.assertTrue(json.loads(response)["prepared"])
+        self.assertEqual(self.harness.request("POST","/api/workspace/db",headers=headers,body=body("project-export-verify","stale"))[0],409)
+        self.assertEqual(self.harness.request("POST","/api/workspace/db",headers=headers,body=body("project-export-close","stale"))[0],200)
+        self.assertFalse(self.harness.server.state.jobs)
+
     def test_import_progress_is_session_scoped_and_does_not_wait_for_database(self) -> None:
         from mvp_runtime.read_model import ReadModel
         from mvp_runtime.server import RuntimeSession
@@ -263,7 +283,9 @@ class ServerTests(unittest.TestCase):
     def test_local_worker_assets_are_served_with_same_origin_policy(self) -> None:
         cookie, _csrf = self.harness.session(unlock=False)
         for path,marker in (("/runtime/log-scan-worker.js",b"scan"),("/runtime/log-scan-client.js",b"scan"),
-                            ("/runtime/hostname-policy.js",b"HOSTNAME_POLICY"),("/runtime/hostname-audit.js",b"HOSTNAME_AUDIT")):
+                            ("/runtime/hostname-policy.js",b"HOSTNAME_POLICY"),("/runtime/hostname-audit.js",b"HOSTNAME_AUDIT"),
+                            ("/runtime/project-version-policy.js",b"PROJECT_VERSION_POLICY"),("/runtime/project-version-audit.js",b"PROJECT_VERSION_AUDIT"),
+                            ("/runtime/project-version-view.js",b"PROJECT_VERSION_VIEW"),("/runtime/project-xlsx-worker.js",b"importScripts")):
             with self.subTest(path=path):
                 status, headers, body = self.harness.request("GET", path, headers={"Cookie": cookie})
                 self.assertEqual(status, 200)

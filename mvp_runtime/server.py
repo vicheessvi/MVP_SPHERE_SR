@@ -44,6 +44,10 @@ PUBLIC_FILES = {
     "/runtime/polling-report.js": ("runtime/polling-report.js", "text/javascript; charset=utf-8"),
     "/runtime/hostname-policy.js": ("runtime/hostname-policy.js", "text/javascript; charset=utf-8"),
     "/runtime/hostname-audit.js": ("runtime/hostname-audit.js", "text/javascript; charset=utf-8"),
+    "/runtime/project-version-policy.js": ("runtime/project-version-policy.js", "text/javascript; charset=utf-8"),
+    "/runtime/project-version-audit.js": ("runtime/project-version-audit.js", "text/javascript; charset=utf-8"),
+    "/runtime/project-version-view.js": ("runtime/project-version-view.js", "text/javascript; charset=utf-8"),
+    "/runtime/project-xlsx-worker.js": ("runtime/project-xlsx-worker.js", "text/javascript; charset=utf-8"),
     "/runtime/vcs-shutdown.js": ("runtime/vcs-shutdown.js", "text/javascript; charset=utf-8"),
     "/runtime/huawei-te-log-events.js": ("runtime/huawei-te-log-events.js", "text/javascript; charset=utf-8"),
     "/runtime/huawei-310-log-events.js": ("runtime/huawei-310-log-events.js", "text/javascript; charset=utf-8"),
@@ -108,6 +112,11 @@ class LocalRuntimeServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], state: RuntimeState):
         self.state = state
         super().__init__(address, LocalRuntimeHandler)
+
+    def server_close(self):
+        from . import project_exports
+        project_exports.close_for_store(self.state.workspace_store)
+        super().server_close()
 
     @property
     def launch_url(self) -> str:
@@ -646,12 +655,18 @@ class LocalRuntimeHandler(BaseHTTPRequestHandler):
             value = self._read_json(4096)
             if set(value) != {"path"} or not isinstance(value["path"], str):
                 raise WorkspaceError("workspace_path_invalid")
-            self._json(HTTPStatus.OK, store.select(value["path"]))
+            selected=store.select(value["path"])
+            from . import project_exports
+            project_exports.close_for_store(store)
+            self._json(HTTPStatus.OK, selected)
         elif path == "/api/workspace/choose" and self.command == "POST":
             value = self._read_json(1024)
             if value:
                 raise WorkspaceError("workspace_payload_invalid")
-            self._json(HTTPStatus.OK, store.select(choose_workspace_directory()))
+            selected=store.select(choose_workspace_directory())
+            from . import project_exports
+            project_exports.close_for_store(store)
+            self._json(HTTPStatus.OK, selected)
         elif path == "/api/workspace/commit" and self.command == "POST":
             # Compatibility for the old client. Current clients only transfer bounded parts.
             value = self._read_json(LEGACY_PAYLOAD_BYTES + 4096)

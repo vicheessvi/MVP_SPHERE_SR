@@ -1,0 +1,33 @@
+{
+  "roles": [
+    {"id":"main","device":{"category":"controller","equipmentTypeRaw":"controller"},"role":"main"},
+    {"id":"main-normalized","device":{"equipmentTypeRaw":" Controller ","equipmentTypeNormalized":"controller"},"role":"main"},
+    {"id":"child-other","device":{"category":"other","equipmentTypeRaw":"device","modelTypeRaw":"Контроллер"},"role":"child"},
+    {"id":"raw-row","device":{"rawRow":{"Класс оборудования":"device","Тип":"Контроллер"}},"role":"child"},
+    {"id":"type-alias","device":{"rawRow":{"Класс оборудования":"device","Тип модели":"Контроллер"}},"role":"child"},
+    {"id":"user-header-alias","device":{"rawRow":{"Класс оборудования":"device","Тим":"Контроллер"}},"role":"child"},
+    {"id":"panel","device":{"category":"panel","equipmentTypeRaw":"device","modelTypeRaw":"Панель управления"},"role":""},
+    {"id":"category-not-proof","device":{"category":"controller","modelRaw":"Synthetic controller"},"role":""},
+    {"id":"contradictory-class","device":{"equipmentTypeRaw":"controller","rawRow":{"Класс оборудования":"device","Тип":"Контроллер"}},"role":""},
+    {"id":"missing-child-type","device":{"equipmentTypeRaw":"device"},"role":""}
+  ],
+  "values": [
+    {"id":"string","raw":"1.0","value":"1.0"},
+    {"id":"trim","raw":" 1.0 ","value":"1.0"},
+    {"id":"number","raw":2,"value":"2"},
+    {"id":"zero","raw":0,"value":"0"},
+    {"id":"numeric-precision-unknown","raw":100000000000000000,"value":null},
+    {"id":"exponent-precision-unknown","raw":1e+21,"value":null},
+    {"id":"long-string-not-number","raw":"100000000000000000","value":"100000000000000000"},
+    {"id":"control-string","raw":"1\n2","value":null},
+    {"id":"wrapped","raw":{"meta":{"uri":"/synthetic-version"},"result":"1.1"},"value":"1.1"},
+    {"id":"wrapped-number","raw":{"result":1.5},"value":"1.5"},
+    {"id":"empty","raw":"","value":null},
+    {"id":"null","raw":null,"value":null},
+    {"id":"bool","raw":true,"value":null},
+    {"id":"nested","raw":{"result":{"result":"1.0"}},"value":null},
+    {"id":"error","raw":{"result":"1.0","error":"synthetic failure"},"value":null},
+    {"id":"uri-not-value","raw":{"meta":{"uri":"1.0"}},"value":null},
+    {"id":"bad-meta","raw":{"meta":false,"result":"1.0"},"value":null}
+  ]
+}

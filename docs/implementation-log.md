@@ -2,6 +2,53 @@
 
 Этот журнал фиксирует только значимые изменения проекта.
 
+## 2026-12-08 — версии проектов главных и дочерних контроллеров
+
+Feature 070 / ADR-0074 перерабатывает существующий модуль анализа проектов.
+Администратор подтвердил: фильтр прошивки отдельно от эталона проекта; кольца и
+начальная таблица по последнему наблюдению каждого контроллера в периоде, история
+опросов отдельно. Главный/дочерний определяются по полям текущей SR, не по global
+category, поэтому child с category=other не теряется. Исторический rejected JSON
+не перепривязывается по IP/кандидату; в перечне остаётся no_data.
+
+Новые readonly project-analytics/project-facets: scalar/result Version, текущие
+location/address/IP/MAC, MAC search, UTC period, firmware/change/reference filters.
+Latest выбирается до успеха/firmware, previous known до row filters и может быть
+до периода. Typed JSON read-part proof не смешивается с отдельной ошибкой write.
+Equal-time конфликт unknown, copies схлопываются; stable replacement ID не
+наследует чужую историю. Новых vendor requests/eligibility/global categories нет.
+
+Dedicated project UI изолирован через dbViews lifecycle. Applied/draft и late
+intent guards, кликабельные SVG rings/legend, latest/history tabs, обязательные
+колонки с закреплёнными заголовком/первым столбцом, адаптивный scroller. История
+подписана наблюдениями, кольца — устройствами; denominator до row drilldown явно
+отделён от выбранной детализации. Эталон снимается при смене модели.
+
+XLSX: весь набор режима/фильтров, 29 scalar полей с SR-реквизитами, serial/inventory,
+текущим/предыдущим source/time, проектом/прошивкой/эталоном; Сводка и Условия.
+Подготовленный TEMP scalar export scope рассчитывается один раз на owning thread,
+main DB read transaction отпускается до браузерной сборки; pages<=100 и final verify
+проверяют ревизию/источник. Worker строит листы порциями и сжимает вне UI, literal
+strings, progress/ETA/cancel, Excel capacity split без потери строк. Cache idle120s
+и два concurrent exports — временные resource guards, не лимиты данных/БД.
+
+Проверки: JS265/265, Python314/314, справочник25/25, syntax/compile/diff и safety.
+Real Python/SQLite/Chrome + file://: 240 synthetic controllers, роль/domain/MAC,
+model reference/firmware/period, page2/page3, live rings, 240 строк XLSX/literal
+formula-like text/cancel и независимость operational plan. External HTTP в тестовом
+контексте заблокирован; OS Kaspersky web-injection отмечена отдельно, production
+настройки антивируса не менялись. Source records/revision fingerprint неизменен.
+26k controllers/39k observations + 1m unrelated events: latest~4.0с, history~3.3с,
+subset~1.8с, response~44КБ. Полная выборка26k для экспорта~6.1с, все последующие
+SQL pages вместе~0.56с — не повторный расчёт. Это замер, не лимит/обещание любого ПК.
+Подготовленный экспорт не блокирует native JSON publication даже в owned DELETE-
+mode test DB; новая ревизия/финальная проверка не дают скачать устаревший результат.
+
+SpecKit/README/справочник/ADR/AGENTS/context обновлены; hooks отсутствуют. Исходные
+файлы, реальные устройства и пользовательская БД не открывались/не менялись.
+Для применения — полный проект и restart Python после активных операций, без
+удаления БД/повторного импорта сохранённых Version wrappers. Git publication отдельно.
+
 ## 2026-12-02 — исправление Host Name в объекте meta/result
 
 Администратор показал непустой Host Name без VAC- в Device Info и LAN Settings,

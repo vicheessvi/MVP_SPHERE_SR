@@ -1,0 +1,140 @@
+"""Synthetic project analytics rules and protected read model; no vendor network."""
+import json
+from pathlib import Path
+import unittest
+import tempfile
+from contextlib import closing
+from hashlib import sha256
+import subprocess
+import shutil
+from unittest.mock import patch
+from mvp_runtime import project_exports
+from mvp_runtime import project_versions as project
+from mvp_runtime.read_model import ReadModel
+from mvp_runtime.workspace import WorkspaceStore,WorkspaceError
+
+CASES=json.loads((Path(__file__).resolve().parents[1]/"tests/fixtures/project-version-cases.json").read_text(encoding="utf-8"))
+
+
+class ProjectRuleTests(unittest.TestCase):
+    def test_controller_role_cases(self):
+        for item in CASES["roles"]:
+            with self.subTest(case=item["id"]):self.assertEqual(project.controller_role(item["device"]),item["role"])
+
+    def test_version_value_cases(self):
+        for item in CASES["values"]:
+            with self.subTest(case=item["id"]):self.assertEqual(project.version_value(item["raw"]),item["value"])
+        self.assertIsNone(project.version_value("x"*161));self.assertIsNone(project.version_value("bad\nvalue"))
+
+
+class ProjectViewTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);root=Path(self.temp.name)
+        (root/"workspace").mkdir();(root/"project").mkdir();self.store=WorkspaceStore(root/"locator.json",root/"project")
+        self.workspace=self.store.select(root/"workspace")["workspaceId"];self.model=ReadModel(self.store);self.model.prepare(self.workspace)
+        self.addCleanup(project_exports.close_for_store,self.store)
+        self.devices=[{"id":"a","nameRaw":"Current main","category":"controller","equipmentTypeRaw":"controller","manufacturerRaw":"Extron","modelRaw":"Model A","domain":"A","locationId":"room","ipNormalized":"192.0.2.10","macRaw":"02-00-00-00-00-10","inCurrentSr":True},
+                      {"id":"b","nameRaw":"Current child","category":"other","equipmentTypeRaw":"device","modelTypeRaw":"Контроллер","manufacturerRaw":"Extron","modelRaw":"Model B","domain":"B","locationId":"room","ipNormalized":"192.0.2.11","inCurrentSr":True},
+                      {"id":"c","nameRaw":"Unbound child","category":"other","equipmentTypeRaw":"device","modelTypeRaw":"Контроллер","modelRaw":"Model C","inCurrentSr":True},
+                      {"id":"panel","nameRaw":"Not a controller","category":"panel","equipmentTypeRaw":"device","modelTypeRaw":"Панель управления","inCurrentSr":True},
+                      {"id":"old","equipmentTypeRaw":"controller","inCurrentSr":False}]
+        self.polls=[self.poll("a-old","a",1,"1.0"),self.poll("a-new","a",3,{"meta":{"uri":"/synthetic-project"},"result":"1.1"},"3.1"),self.poll("b-old","b",2,"2.0"),self.poll("b-new","b",4,"2.0")]
+        with closing(self.model.connect(self.workspace)) as c,c:
+            self.model.put(c,"inventoryDevices",self.devices);self.model.put(c,"locations",[{"id":"room","name":"Current room","address":"Current address"}]);self.model.put(c,"pollingResults",self.polls)
+
+    @staticmethod
+    def poll(key,device,day,version,firmware="3.0",ok=True):
+        stamp=f"2026-12-{day:02}T10:00:00Z"
+        return {"id":key,"deviceId":device,"parseStatus":"parsed","matchStatus":"matched","pollStatus":"success" if ok else "processing_error","capturedAt":"2026-12-10T10:00:00Z","observationAt":stamp,"observationAtSource":"payload_captured_at","filename":"synthetic.json","rawSha256":sha256(key.encode()).hexdigest(),"normalizedData":{"ok":ok,"webBlocks":{"Project Info":{"Version":version},"Firmware":{"Version":firmware}}}}
+    def view(self,filters=None,**args):return self.model.view(self.workspace,self.model.bootstrap(self.workspace)["revision"],"project-analytics",filters or {},**args)
+    def publish(self,rows):
+        token=self.model.begin(self.workspace,self.model.bootstrap(self.workspace)["revision"],"json")["token"]
+        self.model.batch(self.workspace,token,"pollingResults",rows);self.model.finish(self.workspace,token)
+
+    def test_controller_scope_and_current_metadata(self):
+        result=self.view();self.assertEqual(result["denominator"],3);rows={r["id"]:r for r in result["rows"]}
+        self.assertEqual(rows["b"]["role"],"child");self.assertEqual(rows["a"]["locationName"],"Current room");self.assertEqual(rows["a"]["address"],"Current address")
+        self.assertEqual(rows["a"]["change"],"changed");self.assertEqual(rows["b"]["change"],"unchanged");self.assertEqual(rows["c"]["change"],"unknown")
+        self.assertEqual(self.view({"controllerRole":"child"})["denominator"],2)
+        self.assertEqual(self.view({"search":"020000000010"})["denominator"],1)
+
+    def test_period_keeps_predecessor_and_latest_precedes_firmware_filter(self):
+        result=self.view({"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-04"});row=next(r for r in result["rows"] if r["id"]=="a")
+        self.assertEqual(row["previousVersion"],"1.0");self.assertEqual(row["projectVersion"],"1.1");self.assertEqual(row["change"],"changed")
+        result=self.view({"firmwareVersion":"3.0"});self.assertEqual(result["denominator"],1);self.assertEqual(result["rows"][0]["id"],"b")
+        self.assertEqual(self.view({"mode":"history","change":"changed"})["total"],1)
+
+    def test_reference_failed_latest_and_no_unbound_child_recovery(self):
+        result=self.view({"model":"model a","referenceProjectVersion":"1.1"});self.assertEqual(result["rows"][0]["referenceStatus"],"match")
+        failure=self.poll("a-failure","a",5,None,"3.1",False);unbound={**self.poll("unbound",None,6,"9.0"),"matchStatus":"category_conflict","filename":"192.0.2.11.json"}
+        self.publish([failure,unbound])
+        rows={r["id"]:r for r in self.view()["rows"]};self.assertIsNone(rows["a"]["projectVersion"]);self.assertEqual(rows["a"]["change"],"unknown");self.assertEqual(rows["c"]["reason"],"no_poll")
+        with self.assertRaises(WorkspaceError):self.view({"referenceProjectVersion":"1.1"})
+
+    def test_readonly_pages_and_scalar_facets(self):
+        with closing(self.model.connect(self.workspace)) as c:before=[tuple(r) for r in c.execute("SELECT label,key,checksum FROM rm_records ORDER BY label,key")]
+        first=self.view(size=1);self.assertTrue(first["hasNext"]);self.assertEqual(len(first["rows"]),1)
+        facets=self.model.view(self.workspace,self.model.bootstrap(self.workspace)["revision"],"project-facets",{})
+        self.assertEqual({r["value"] for r in facets["models"]},{"model a","model b","model c"})
+        self.assertTrue(all("payload" not in row for row in first["rows"]));self.assertNotIn("/synthetic-project",json.dumps(first))
+        with closing(self.model.connect(self.workspace)) as c:after=[tuple(r) for r in c.execute("SELECT label,key,checksum FROM rm_records ORDER BY label,key")]
+        self.assertEqual(before,after)
+
+    def test_new_stable_device_id_does_not_inherit_replaced_equipment_history(self):
+        replacement={**self.devices[0],"id":"replacement","nameRaw":"Replacement"}
+        devices=[{**self.devices[0],"inCurrentSr":False},replacement,*self.devices[1:]]
+        token=self.model.begin(self.workspace,self.model.bootstrap(self.workspace)["revision"],"sr")["token"]
+        self.model.batch(self.workspace,token,"inventoryDevices",devices);self.model.finish(self.workspace,token)
+        self.publish([self.poll("replacement-poll","replacement",7,"9.0")])
+        row=next(r for r in self.view()["rows"] if r["id"]=="replacement")
+        self.assertEqual(row["change"],"first");self.assertIsNone(row["previousVersion"])
+
+    def test_duplicates_conflicts_and_read_part_proof(self):
+        copy={**self.polls[1],"id":"a-copy"};self.publish([copy])
+        self.assertEqual(self.view({"mode":"history"})["total"],4)
+        conflict={**copy,"id":"a-conflict","normalizedData":{"ok":True,"webBlocks":{"Project Info":{"Version":"9.0"},"Firmware":{"Version":"3.1"}}}}
+        self.publish([conflict]);row=next(r for r in self.view()["rows"] if r["id"]=="a")
+        self.assertEqual(row["reason"],"conflicting_versions");self.assertIsNone(row["projectVersion"])
+        proof={**self.poll("a-proof","a",6,"1.2","3.2",False),"normalizedData":{"ok":False,"pollingDiagnostics":{"jsonStatus":"success"},"webBlocks":{"Project Info":{"Version":"1.2"},"Firmware":{"Version":"3.2"}}}}
+        self.publish([proof]);row=next(r for r in self.view()["rows"] if r["id"]=="a");self.assertEqual(row["projectVersion"],"1.2")
+
+    def test_denormalized_columns_do_not_hide_invalid_original_values(self):
+        for index,value in enumerate((100000000000000000,1e21,"1\n2"),7):
+            self.publish([self.poll("invalid-"+str(index),"a",index,value)])
+            row=next(r for r in self.view()["rows"] if r["id"]=="a");self.assertIsNone(row["projectVersion"])
+
+    def test_export_scope_prepares_once_and_closes_without_record_writes(self):
+        revision=self.model.bootstrap(self.workspace)["revision"];filters={"exportId":"synthetic-export","asOf":"2026-12-08T10:00:00Z"}
+        with closing(self.model.connect(self.workspace)) as c:before=[tuple(r) for r in c.execute("SELECT label,key,checksum FROM rm_records ORDER BY label,key")]
+        with patch.object(project,"prepare_scope",wraps=project.prepare_scope) as prepare:
+            first=self.model.view(self.workspace,revision,"project-export",filters,0,1);second=self.model.view(self.workspace,revision,"project-export",filters,1,1)
+            self.assertEqual(prepare.call_count,1);self.assertNotEqual(first["rows"][0]["id"],second["rows"][0]["id"])
+            with self.assertRaises(WorkspaceError):self.model.view(self.workspace,revision,"project-export",{**filters,"model":"different"},0,1)
+        self.model.view(self.workspace,revision,"project-export-close",filters)
+        with closing(self.model.connect(self.workspace)) as c:after=[tuple(r) for r in c.execute("SELECT label,key,checksum FROM rm_records ORDER BY label,key")]
+        self.assertEqual(before,after)
+
+    def test_new_revision_invalidates_export_but_does_not_block_json_publication(self):
+        revision=self.model.bootstrap(self.workspace)["revision"];filters={"exportId":"synthetic-publication"}
+        with closing(self.model.connect(self.workspace)) as c:c.execute("PRAGMA journal_mode=DELETE") # Owned test DB: prove no long read lock even outside WAL.
+        self.model.view(self.workspace,revision,"project-export",filters,0,1)
+        self.publish([self.poll("fresh","a",7,"1.3")])
+        with self.assertRaises(WorkspaceError):self.model.view(self.workspace,revision,"project-export",filters,1,1)
+        with self.assertRaises(WorkspaceError):self.model.view(self.workspace,revision,"project-export-verify",filters,0,1)
+        self.assertTrue(self.model.view(self.workspace,revision,"project-export-close",filters)["closed"])
+        self.assertEqual(next(r for r in self.view()["rows"] if r["id"]=="a")["projectVersion"],"1.3")
+
+    @unittest.skipUnless(shutil.which("node"),"Node is development-only")
+    def test_sql_matches_js_reference(self):
+        data={"devices":self.devices,"locations":[{"id":"room","name":"Current room","address":"Current address"}],"pollingResults":self.polls}
+        for filters in ({},{"mode":"history"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-04"},{"controllerRole":"child"},{"firmwareVersion":"3.0"},{"model":"model a","referenceProjectVersion":"1.1"},{"search":"02:00:00:00:00:10"}):
+            filters={**filters,"asOf":"2026-12-08T10:00:00.000Z"};sql=self.view(filters)
+            script="let s='';for await(const c of process.stdin)s+=c;const x=JSON.parse(s);process.stdout.write(JSON.stringify(require('./runtime/project-version-audit').buildView(x.data,{filters:x.filters})));"
+            result=subprocess.run(["node","-e","(async()=>{"+script+"})().catch(e=>{console.error(e.message);process.exit(1);});"],cwd=Path(__file__).resolve().parents[1],input=json.dumps({"data":data,"filters":filters}),text=True,capture_output=True,encoding="utf-8",check=True)
+            js=json.loads(result.stdout)
+            for key in ("denominator","total","matchedDevices","summary","firmwareVersions","period"):self.assertEqual(sql[key],js[key],(filters,key))
+            for left,right in zip(sql["rows"],js["rows"]):
+                for key in ("id","role","projectVersion","firmwareVersion","previousVersion","change","referenceStatus","at","timeBasis","sourceCount"):self.assertEqual(left[key],right[key],(filters,key))
+
+
+if __name__=="__main__":unittest.main()
