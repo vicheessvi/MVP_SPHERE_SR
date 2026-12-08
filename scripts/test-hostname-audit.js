@@ -42,8 +42,8 @@ async function run(){
   const failedName={...wrapped.record,normalizedData:{...wrapped.record.normalizedData,hostName:{...canonical,status:"unavailable",value:null}}};
   assert.equal(audit.assess(wrapped.device,failedName,catalog.resolveManifest(wrapped.device)).code,"name_read_failed","A real explicit name-read failure still blocks fallback");
   const parent=product.MODULE_CATALOG.find(item=>item.route==="hostname-control");assert(parent,"Host Name parent must be registered");
-  const children=product.MODULE_CATALOG.filter(item=>item.parentRoute==="hostname-control");assert.equal(children.length,7);assert.equal(new Set(children.map(item=>item.category)).size,7);
-  assert.equal(Object.keys(product.buildInventoryRoutes()).length,7,"Host routes must not become Equipment routes");
+  const children=product.MODULE_CATALOG.filter(item=>item.parentRoute==="hostname-control");assert.equal(children.length,8);assert.equal(new Set(children.map(item=>item.category)).size,8);
+  assert.equal(Object.keys(product.buildInventoryRoutes()).length,8,"Host routes must not become Equipment routes");
   let navigation=api.createNavigationState({route:"controllers",equipmentExpanded:true});
   navigation=api.reduceNavigationState(navigation,{type:"toggle_hostname"});assert(navigation.hostnameExpanded);assert(navigation.equipmentExpanded);
   navigation=api.reduceNavigationState(navigation,{type:"navigate",route:children[0].route});assert(navigation.hostnameExpanded);assert(navigation.equipmentExpanded);

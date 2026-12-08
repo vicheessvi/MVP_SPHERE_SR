@@ -1,0 +1,10 @@
+"use strict";
+const assert=require("node:assert/strict"),audit=require("../runtime/project-version-audit");
+const device={id:"c",equipmentTypeRaw:"controller",inCurrentSr:true};
+const poll=(id,day,version,ok=true)=>({id,deviceId:"c",parseStatus:"parsed",matchStatus:"matched",pollStatus:ok?"success":"processing_error",observationAt:`2026-12-0${day}T10:00:00Z`,observationAtSource:"payload_captured_at",normalizedData:{ok,webBlocks:{"Project Info":{Version:version},Firmware:{Version:"4.0 (build 1)"}}}});
+const data={devices:[device],pollingResults:[poll("one",1,"1"),poll("two",2,"2"),poll("fail",3,null,false)]};
+let view=audit.buildView(data);assert.equal(view.rows[0].projectVersion,"2");assert.equal(view.rows[0].previousVersion,"1");assert.equal(view.rows[0].firmwareVersion,"4.0");
+view=audit.buildView(data,{filters:{period:"custom",dateFrom:"2026-12-04",dateTo:"2026-12-08"}});assert.equal(view.rows[0].projectVersion,"2");assert.equal(view.rows[0].withinPeriod,false);assert.equal(view.rows[0].change,"unknown");
+view=audit.buildView({...data,pollingResults:[data.pollingResults[0]]});assert.equal(view.rows[0].change,"unknown");assert.equal(view.summary.versionGroups.reduce((n,r)=>n+r.devices,0),1);
+assert.equal(audit.buildView(data,{filters:{projectVersion:"missing"}}).total,0);
+console.log("Known-pair regression passed");

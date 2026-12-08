@@ -63,10 +63,13 @@ def main():
                 with closing(model.connect(workspace)) as c,c:model.put(c,"events:te",[{"id":f"unrelated-{i}","deviceId":f"unrelated-{i%100}","kind":"unknown_start","deviceLocalTime":"2026-12-01 10:00:00"} for i in range(first,min(first+1000,args.events))])
                 if (first+1000)%100000==0:print(json.dumps({"unrelatedEvents":first+1000}),flush=True)
             before=fingerprint(model,workspace);revision=model.bootstrap(workspace)["revision"]
-            for filters in ({},{"mode":"history"},{"model":"model a","referenceProjectVersion":"1.1"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05","controllerRole":"child"}):
+            for filters in ({},{"projectVersion":"1.1"},{"model":"model a","previousVersion":"1.0"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05","controllerRole":"child"}):
                 started=time.monotonic();result=model.view(workspace,revision,"project-analytics",filters,0,50);size=len(json.dumps(result).encode())
                 assert len(result["rows"])<=50 and size<150000
                 print(json.dumps({"filters":filters,"seconds":round(time.monotonic()-started,3),"responseBytes":size,"denominator":result["denominator"],"total":result["total"]}),flush=True)
+            started=time.monotonic();options=model.view(workspace,revision,"project-column-options",{"column":"ip","columnSearch":"198.18."},0,100)
+            assert len(options["options"])==100 and options["hasNext"]
+            print(json.dumps({"columnOptions":100,"seconds":round(time.monotonic()-started,3),"bounded":True}),flush=True)
             export_filters={"exportId":"synthetic-scale-export","asOf":"2026-12-08T10:00:00Z"};started=time.monotonic();exported=0;later=0.0
             try:
                 for page in range((count+99)//100):

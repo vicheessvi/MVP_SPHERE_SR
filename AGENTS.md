@@ -4,7 +4,7 @@
 
 Проект подготовлен к дальнейшему редактированию через ИИ-агента и GitHub SpecKit.
 
-- Видение: `docs/project-vision.md`. Текущая feature: `specs/070-controller-project-analytics/`; DB-first архитектура feature 061 сохраняется.
+- Видение: `docs/project-vision.md`. Текущая feature: `specs/071-project-version-controller-types/`; DB-first архитектура feature 061 сохраняется.
 - Интерфейс: Windows, HTML5, CSS3, Vanilla JavaScript, browser File/System Access API, vendored SheetJS CE 0.20.3.
 - Production runtime автоматического опроса: установленный Python 3.11+ и только стандартная библиотека; `START_MVP_SPHERE_SR.py` открывает авторизованную loopback-сессию.
 - Node.js используется только при разработке для JavaScript regression/reference checks и не требуется пользователю.
@@ -16,6 +16,29 @@
 - Feature 061: миллион событий — контрольный масштаб, не лимит.
 
 ## Правила работы агента
+
+- Feature 071 / ADR-0075 по уточнению администратора заменяет semantics070:
+  project-analytics показывает одну пару двух последних пригодных полных JSON с
+  прочитанной версией одного устройства, НЕ требует того же имени проекта.
+  Новые ошибки/пустые/конфликтные группы не стирают last-known. Дата реальная;
+  верхняя граница периода ограничивает поиск, нижняя не удаляет known. Старое
+  наблюдение не доказывает changed/unchanged в периоде. Один full read даёт known
+  current, но unknown comparison; серый сектор версий только для unknown readState.
+  Нет эталона, latest/history разделения или First sector. Самостоятельный exact
+  projectVersion; firmware display без сбалансированных скобок, source не менять.
+  Header popovers change/current/previous/location/IP/MAC — whitelist/search/
+  страницы<=100, общие table/rings/XLSX filters, Escape/focus/abort/stale guards.
+  Главный controller сохраняет код/ID; новый child_controller — Класс оборудования
+  Дочернее устройство + Тип/Тим Контроллер; главный — Класс Контроллер. Technical
+  controller/device совместимые aliases в shared policy. Каждый SR device только
+  в одной группе, без копий/дублей. Legacy fallback component сохраняется для
+  child и localized main. Atomic versioned migration только rm_records.category,
+  response-only capability/category, source payload/checksum/key не менять.
+  Новый child Extron JSON использует прежний dynamic HTTPS read-only transport;
+  не новые API/writes. Primary Controller JSON совместим с explicit child SR после
+  прежних IP/model gates. Rejected старые bindings не чинить по IP. Host Name child
+  VAC-, old accepted controller/extron key совместим только с child Extron transport.
+  Prepared export/revision/admin/TLS/source/action guards070 и других features прежние.
 
 - Feature 070 / ADR-0074: project-versions renderer использует отдельный readonly
   project-analytics/project-facets контур, не generic event/inventory фильтры/export.

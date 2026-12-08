@@ -27,6 +27,13 @@ def sample(case):
 
 
 class HostnameAuditTests(unittest.TestCase):
+    def test_child_keeps_accepted_extron_key_compatibility_only(self):
+        device,record=sample({"id":"child","category":"child_controller","value":"VAC-CHILD"})
+        record["normalizedData"]["adapterKey"]="controller/extron"
+        self.assertEqual(audit.assess(device,record)["state"],"correct")
+        record["normalizedData"]["adapterKey"]="panel/extron"
+        self.assertEqual(audit.assess(device,record)["code"],"adapter_mismatch")
+
     def test_strict_sources_and_prefix_fixtures(self):
         for case in CASES:
             with self.subTest(case=case["id"]):
@@ -101,7 +108,7 @@ class HostnameReadModelTests(unittest.TestCase):
     def test_readonly_and_seven_category_overview(self):
         with closing(self.model.connect(self.workspace)) as c:before=[tuple(row) for row in c.execute("SELECT label,key,checksum FROM rm_records ORDER BY label,key")]
         overview=self.model.view(self.workspace,self.rev(),"hostname-overview",{})
-        self.assertEqual(len(overview["categories"]),7);self.assertEqual(sum(row["total"] for row in overview["categories"]),6)
+        self.assertEqual(len(overview["categories"]),8);self.assertEqual(sum(row["total"] for row in overview["categories"]),6)
         with closing(self.model.connect(self.workspace)) as c:after=[tuple(row) for row in c.execute("SELECT label,key,checksum FROM rm_records ORDER BY label,key")]
         self.assertEqual(before,after)
 

@@ -296,6 +296,16 @@
       "credentialMode": "not_configured"
     },
     {
+      "key": "child_controller/extron",
+      "category": "child_controller",
+      "manufacturer": "extron",
+      "aliases": [],
+      "models": ["IPCP Pro 355M", "IPCP Pro 255", "HCR 102", "IPCP Pro 250", "IPCP Pro 360", "IPCP Pro 350", "IPL Pro S1", "IPCP Pro 555Q xi", "IPCP Pro 555", "IPCP 250 xi", "IPCP Pro 350M", "IPCP Pro 550", "IPCP Pro 255Q xi", "IPCP Pro S1 xi", "IPL PRO S6", "IPL Pro S3", "IPCP Pro 355MQ xi", "IPCP Pro 360Q xi"],
+      "protocolStatus": "supported",
+      "transport": "extron_web_dynamic_resources_v1",
+      "credentialMode": "memory_xlsx_pool"
+    },
+    {
       "key": "controller/extron",
       "category": "controller",
       "manufacturer": "extron",

@@ -49,7 +49,7 @@
     const complete=record.pollStatus==="success"||record.operationalStatus==="success"||data.ok===true||["success","partial"].includes(data.pollingDiagnostics?.jsonStatus);
     if(!complete)return result("unconfirmed","latest_failed");
     const sourcePolicy=policy.sources[cap.transport];if(!sourcePolicy)return result("unconfirmed","network_field_unconfirmed");
-    if(data.adapterKey&&data.adapterKey!==cap.key)return result("unconfirmed","adapter_mismatch");
+    if(data.adapterKey&&data.adapterKey!==cap.key&&!(sourcePolicy.adapterKeyAliases?.[cap.key]||[]).includes(data.adapterKey))return result("unconfirmed","adapter_mismatch");
     const observed=lookup(data,["webBlocks","Device Info","Model"]),modelValue=sourceString(observed.value,sourcePolicy.allowResultEnvelope===true),token=value=>String(value).toLocaleLowerCase("ru-RU").replace(/[^a-z0-9]/g,"");
     if(observed.conflict||observed.present&&(!modelValue.valid||modelValue.value.trim()&&token(modelValue.value)!==token(model)))return result("unconfirmed","model_mismatch");
     const canonical=lookup(data,["hostName"]);if(canonical.conflict)return result("unconfirmed","conflicting_values");

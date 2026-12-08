@@ -10,6 +10,7 @@
     "prefixes": {
       "vcs": "VKS",
       "controller": "VAC",
+      "child_controller": "VAC",
       "panel": "VAC",
       "switch": "VAC",
       "matrix_switch": "VAC",
@@ -20,6 +21,7 @@
       "extron_web_dynamic_resources_v1": {
         "canonicalSources": ["extron_host_name_resource_v1"],
         "allowResultEnvelope": true,
+        "adapterKeyAliases": {"child_controller/extron": ["controller/extron"]},
         "legacyPaths": [
           ["webBlocks", "LAN Settings", "Host Name"],
           ["webBlocks", "Device Info", "Host Name"]

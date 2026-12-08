@@ -2,6 +2,29 @@
 
 Этот журнал фиксирует только значимые изменения проекта.
 
+## 2026-12-09 — известные версии, header filters и глобальные роли контроллеров
+
+Feature071 / ADR-0075 заменяет semantics070 по новому требованию администратора.
+Сравниваем два последних пригодных JSON с версией устройства, независимо от имени
+проекта. Новая ошибка не стирает known. До периода версия видна с датой/оговоркой;
+singleton known не unchanged. No reference/latest-history/First. Firmware display
+без скобок, free exact projectVersion. Одна выборка table/rings/all-row XLSX.
+
+Шесть accessible header popovers, search/pages50 (API<=100), self-filter exclusion,
+clear/Escape/outside/focus/abort guards. При нулевой выборке заголовки остаются.
+Existing prepared export/literal/cancel/revision/security unchanged.
+
+Главный controller сохраняет ID; child_controller по явной SR class+type,
+русские и технические aliases, без копий. Legacy fallback ID component preserved.
+Atomic derived category migration/response capability only, payload/checksum/key
+unchanged. Child Extron JSON routes existing transport, no new API/writes. Old
+rejected bindings not guessed from IP. Host Name child VAC with narrow old key alias.
+
+Проверено: 266/266 JS, 320/320 Python; isolated synthetic DB/API/browser и file://,
+все header filters + scoped XLSX/cancel, source unchanged, no vendor network.
+26k controllers +1m unrelated events: full scope ~3.4s; export26k ~5.1s, later
+pages combined ~0.6s. Только тестовые источники, реальная БД/устройства не читались.
+
 ## 2026-12-08 — версии проектов главных и дочерних контроллеров
 
 Feature 070 / ADR-0074 перерабатывает существующий модуль анализа проектов.

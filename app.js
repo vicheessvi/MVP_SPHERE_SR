@@ -75,7 +75,7 @@
   const HELP_SECTIONS = Object.freeze([
     {
       id: "about", title: "1. Об инструменте", description: "Назначение и границы безопасной работы.", entries: [
-        { id: "about-tool", title: "MVP_SPHERE_SR", summary: "Инструмент предназначен для учёта, опроса и анализа состояния оборудования мультимедийной инфраструктуры.", details: "Перечень оборудования формируется по выгрузке SR и включает семь категорий: Терминалы ВКС, Контроллеры, Панели управления, Коммутаторы, Матричные коммутаторы, Скалеры и Аудио процессоры. Состояние появляется только из фактически импортированных результатов опросов.", keywords: ["назначение", "оборудование"] },
+        { id: "about-tool", title: "MVP_SPHERE_SR", summary: "Инструмент предназначен для учёта, опроса и анализа состояния оборудования мультимедийной инфраструктуры.", details: "Перечень оборудования формируется по выгрузке SR и включает восемь категорий: Терминалы ВКС, Главные контроллеры, Дочерние контроллеры, Панели управления, Коммутаторы, Матричные коммутаторы, Скалеры и Аудио процессоры. Состояние появляется только из фактически импортированных результатов опросов.", keywords: ["назначение", "оборудование"] },
         { id: "about-local", title: "Запуск и хранение", summary: "Для автоматического опроса инструмент запускается двойным щелчком по START_MVP_SPHERE_SR.py; прямой index.html остаётся для ручного анализа.", details: "Требуется установленный Python 3.11 или новее; Node.js, PowerShell и установка пакетов не нужны. Импортированные данные находятся только в памяти страницы и удаляются при перезагрузке или закрытии. XLSX передаётся только в память локальной loopback-сессии одного запуска. Секреты не включаются в состояние, план или результаты; готовые JSON остаются в явно выбранной общей папке.", keywords: ["index.html", "START_MVP_SPHERE_SR.py", "python", "сеанс", "безопасность", "локально"] }
       ]
     },
@@ -220,6 +220,7 @@
   }
 
   const POLLING_ADAPTERS = Object.freeze([
+    Object.freeze({key:"child_controller/extron",category:"child_controller",manufacturerNormalized:"extron",support:"implemented",transport:"extron_web_dynamic_resources_v1",normalizerKey:"extron-json-v1",credentialMode:"memory_xlsx_pool"}),
     Object.freeze({
       key: "controller/extron",
       category: "controller",
@@ -366,7 +367,7 @@
     equipmentDescription: Object.freeze(["Описание"]),
     equipmentAccountingComment: Object.freeze(["Комментарий при переводе в учёт оборудования"]),
     deviceId: Object.freeze(["ID устройства"]),
-    modelType: Object.freeze(["Тип", "Тип модели"]),
+    modelType: Object.freeze(["Тип", "Тип модели", "Тим"]),
     manufacturer: Object.freeze(["Производитель"]),
     model: Object.freeze(["Модель"]),
     ip: Object.freeze(["IP адрес", "IP"]),
@@ -1131,10 +1132,13 @@
   }
 
   function matchesSrCategoryRule(row, descriptor) {
-    return normalizeSrCategoryValue(getSrValue(row, descriptor.srField)) === normalizeSrCategoryValue(descriptor.srValue);
+    return normalizeSrCategoryValue(getSrValue(row, descriptor.srField)) === normalizeSrCategoryValue(descriptor.srValue)
+      && (!descriptor.srType||normalizeSrCategoryValue(getSrValue(row,"Тип"))===normalizeSrCategoryValue(descriptor.srType));
   }
 
   function classifySrDevice(row) {
+    const role=PROJECT_AUDIT.controllerRole({equipmentTypeRaw:getSrValue(row,"Класс оборудования"),modelTypeRaw:getSrValue(row,"Тип")});
+    if(role)return role==="main"?"controller":"child_controller";
     const controllerDescriptor = EQUIPMENT_CATEGORY_CATALOG.find((item) => item.id === "controller");
     if (controllerDescriptor && matchesSrCategoryRule(row, controllerDescriptor)) return controllerDescriptor.id;
     const modelDescriptor = EQUIPMENT_CATEGORY_CATALOG.find((item) => item.id !== "controller"
@@ -1313,12 +1317,12 @@
     if (!filenameIp || !currentCandidates.length) return { ...base, matchStatus: "unmatched", reason: "unmatched_ip" };
     let candidates = currentCandidates;
     if (candidates.length > 1 && detectedCategory !== "unknown") {
-      const categoryCandidates = candidates.filter((device) => device.category === detectedCategory);
+      const categoryCandidates = candidates.filter((device) => device.category === detectedCategory || detectedCategory==="controller"&&device.category==="child_controller");
       if (categoryCandidates.length === 1) candidates = categoryCandidates;
     }
     if (candidates.length !== 1) return { ...base, currentCandidates: candidates, matchStatus: "ambiguous", reason: "ambiguous_ip" };
     const candidate = candidates[0];
-    if (detectedCategory !== "unknown" && candidate.category !== detectedCategory) {
+    if (detectedCategory !== "unknown" && candidate.category !== detectedCategory && !(detectedCategory==="controller"&&candidate.category==="child_controller")) {
       return { ...base, currentCandidates: candidates, matchStatus: "category_conflict", reason: "classification_conflict" };
     }
     return { ...base, currentCandidates: candidates, device: candidate, matchStatus: "matched", reason: null };
@@ -1917,7 +1921,10 @@
   }
 
   function srFallbackIdentityBase(row) {
-    return [row.smartRoomLocationId, row.roomName, row.roomAddress, row.category, row.equipmentTypeNormalized, row.modelTypeNormalized, row.manufacturerNormalized, row.modelNormalized, row.nameRaw]
+    // Preserve the category component used before role localization, including
+    // localized primary rows which legacy classification placed in other.
+    const identityCategory=row.category==="child_controller"||row.category==="controller"&&row.equipmentTypeNormalized==="контроллер"?"other":row.category;
+    return [row.smartRoomLocationId, row.roomName, row.roomAddress, identityCategory, row.equipmentTypeNormalized, row.modelTypeNormalized, row.manufacturerNormalized, row.modelNormalized, row.nameRaw]
       .map((value) => normalizeText(value) || "")
       .join("|");
   }
@@ -6910,7 +6917,7 @@
   let manualAnalyticsState=null,manualAnalyticsRevision=0;
   let operationTimer=null,operationSequence=0,importProgressLastRender=0;
   const dbViews = global.MVP_DB_VIEWS?.createController?.({
-    request: (action,data,options)=>!ui.dbMode&&["project-analytics","project-facets","project-export","project-export-close","project-export-verify"].includes(data?.name)?manualProjectRequest(data):!ui.dbMode&&["hostname","hostname-overview","facets"].includes(data?.name)?manualHostnameRequest(data):dbRequest(action,data,options),
+    request: (action,data,options)=>!ui.dbMode&&["project-analytics","project-facets","project-column-options","project-export","project-export-close","project-export-verify"].includes(data?.name)?manualProjectRequest(data):!ui.dbMode&&["hostname","hostname-overview","facets"].includes(data?.name)?manualHostnameRequest(data):dbRequest(action,data,options),
     render,
     update: updateDatabasePanel,
     updateFilters: updateDatabaseFilters,
@@ -7044,7 +7051,7 @@
     if(query.name==="project-export-verify")return {verified:true,revision:query.revision};
     await cooperativeBrowserYield();
     const data={devices:state.inventoryDevices,locations:state.locations,pollingResults:state.pollingResults};
-    return {...(query.name==="project-facets"?PROJECT_AUDIT.buildFacets(data,query.filters):PROJECT_AUDIT.buildView(data,query)),revision:query.revision,page:query.page,pageSize:query.size};
+    return {...(query.name==="project-facets"?PROJECT_AUDIT.buildFacets(data,query.filters):query.name==="project-column-options"?PROJECT_AUDIT.columnOptions(data,query):PROJECT_AUDIT.buildView(data,query)),revision:query.revision,page:query.page,pageSize:query.size};
   }
   function manualHostnameDevices(filters={}){
     const locations=new Map(state.locations.map(item=>[item.id,item]));
@@ -8102,7 +8109,7 @@
       ${filterPanel}${noPolling}
       <section class="dashboard-section" aria-labelledby="inventory-kpi"><div class="section-heading"><div><p class="eyebrow">Последнее состояние</p><h2 id="inventory-kpi">Инвентарь</h2></div><span class="badge info">${summary.inventory.locations} локаций</span></div>
         <div class="dashboard-kpi-grid equipment-dashboard-grid">
-          ${dashboardRouteKpi("Всего оборудования", summary.inventory.total, "Актуальные устройства семи категорий", "equipment")}
+          ${dashboardRouteKpi("Всего оборудования", summary.inventory.total, "Актуальные устройства восьми категорий", "equipment")}
           ${EQUIPMENT_CATEGORY_CATALOG.map((item) => dashboardRouteKpi(item.title, summary.inventory.byCategory[item.id], "Устройств в актуальной SR", item.route)).join("")}
         </div>
       </section>

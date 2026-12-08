@@ -5,7 +5,7 @@
   const KIND_LABELS = { confirmed_reboot: "Перезагрузки", power_off: "Штатные выключения",
     suspected_power_loss: "Предполагаемые паузы", unknown_start: "Причина запуска неизвестна", start_after_shutdown: "Запуски после выключения" };
   const OFFHOURS_LABELS={none:"Выключения не зафиксированы",once:"Одно штатное выключение",repeated:"Два и более штатных выключения",suspected:"Только предполагаемые паузы",unknown:"Терминалы ВКС в статусе «Учёт», не отвечающие условиям фильтров"};
-  const CATEGORY_LABELS = { vcs: "Терминалы ВКС", controller: "Контроллеры", panel: "Панели", switch: "Коммутаторы",
+  const CATEGORY_LABELS = { vcs: "Терминалы ВКС", controller: "Главные контроллеры", child_controller: "Дочерние контроллеры", panel: "Панели", switch: "Коммутаторы",
     matrix_switch: "Матрицы", scaler: "Скалеры", audio_processor: "Аудиопроцессоры",other:"Не классифицировано" };
   const STATUS = { success: "Успешно", never: "Не опрашивалось", authorization_error: "Ошибка авторизации",
     network_unreachable: "Недоступно по сети", processing_error: "Ошибка обработки", unmatched: "Не сопоставлено" };

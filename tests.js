@@ -27,7 +27,7 @@
   const timelineExpected = global.MvpSphereSRTimelineExpectations;
   const baselineExpected = global.MvpSphereSRBaselineExpectations;
   const tests = [];
-  if(typeof require==="function")test("Проекты контроллеров: роли SR, последняя версия, история, фильтры, эталон и XLSX",async()=>{
+  if(typeof require==="function")test("Проекты контроллеров: последние пригодные пары, фильтры и XLSX",async()=>{
     await require("./scripts/test-project-versions").run();
   });
   if(typeof require==="function")test("Host Name: строгие префиксы, сетевой источник, последний JSON и отдельные маршруты",async()=>{
@@ -303,6 +303,10 @@
   });
 
   test("SR normalization сохраняет raw и классифицирует семь категорий", () => {
+    assertEqual(api.classifySrDevice({"Класс оборудования":"device","Тим":"Контроллер"}),"child_controller");
+    assertEqual(api.classifySrDevice({"Класс оборудования":"Дочернее устройство","Тип":"Контроллер"}),"child_controller");
+    assertEqual(api.classifySrDevice({"Класс оборудования":"Контроллер","Тип":"Контроллер"}),"controller");
+    assertEqual(api.formatCategoryLabel("controller"),"Главные контроллеры");
     assertEqual(api.normalizeSrHeader("  Тип Модели "), "тип модели");
     assertEqual(api.normalizeManufacturer("Huawey"), "huawei");
     assertEqual(api.classifySrDevice({ "Тип модели": " Video Conference " }), "vcs");
@@ -313,7 +317,7 @@
     assertEqual(api.classifySrDevice({ "Тип модели": "Скалер" }), "scaler");
     assertEqual(api.classifySrDevice({ "Тип модели": "Аудио процессор" }), "audio_processor");
     assertEqual(api.classifySrDevice({ "Тип модели": "Неизвестно" }), "other");
-    assertEqual(new Set(api.EQUIPMENT_CATEGORY_CATALOG.map((item) => item.id)).size, 7);
+    assertEqual(new Set(api.EQUIPMENT_CATEGORY_CATALOG.map((item) => item.id)).size, 8);
     assertEqual(api.classifySrDevice({ "Тип оборудования": "controller", "Тип модели": "Коммутатор" }), "controller", "Контроллер определяется только утверждённым полем Тип оборудования");
     assertEqual(api.classifySrDevice({ "Тип модели": "\u00A0Video\u200B Conference\u00A0" }), "vcs", "Скрытые Excel-пробелы должны нормализоваться без substring matching");
     assertEqual(api.classifySrDevice({ "Тип оборудования": "\u00A0 Controller \uFEFF" }), "controller");
@@ -1550,10 +1554,26 @@
     assertEqual(second.state.inventoryDevices.map((item) => item.id).sort().join(","), stableIds);
   });
 
-  test("Все семь inventory-таблиц получают строки SR без polling history", async () => {
+  test("Главный и дочерний контроллеры не создают дубли при повторной SR и принимают JSON", async () => {
+    const row=srRow({"Тип оборудования":"Дочернее устройство","Тип модели":"Контроллер","Производитель":"Extron","Модель":"HCR 102",IP:"192.0.2.21"});
+    const first=api.importSrRows(api.createDemoState(),{filename:"child.xlsx",headers:srHeaders(),rawSha256:"child-one",rows:[row]});
+    assert(first.ok);assertEqual(first.state.inventoryDevices.length,1);const id=first.state.inventoryDevices[0].id;
+    first.state.inventoryDevices[0].category="other"; // Legacy derived category, not another device.
+    const second=api.importSrRows(first.state,{filename:"child.xlsx",headers:srHeaders(),rawSha256:"child-two",rows:[row]});
+    assert(second.ok);assertEqual(second.state.inventoryDevices.length,1);assertEqual(second.state.inventoryDevices[0].id,id);assertEqual(second.state.inventoryDevices[0].category,"child_controller");
+    const imported=await api.processPollingImportBatches(second.state,{files:[{name:"192.0.2.21.json",lastModified:Date.UTC(2026,11,1),relativePath:"synthetic/2026-12-01_10-00-00/192.0.2.21.json",text:JSON.stringify({ok:true,webBlocks:{"Project Info":{"Controller Type":"Primary Controller",Version:"1.0"},"LAN Settings":{"IP Address":"192.0.2.21"}}})}],yieldControl:async()=>{}});
+    assertEqual(imported.state.pollingResults[0].deviceId,id);assertEqual(imported.state.inventoryDevices.length,1);assertEqual(api.filterInventoryDevices(imported.state,"controller",{}).length,0);
+    const noIds={...row,IP:"",MAC:"","Инвентарный номер":"","Серийный номер":"","SIP URI":""};
+    const old=api.importSrRows(api.createDemoState(),{filename:"fallback.xlsx",headers:srHeaders(),rawSha256:"no-id-one",rows:[noIds]});old.state.inventoryDevices[0].category="other";
+    const again=api.importSrRows(old.state,{filename:"fallback.xlsx",headers:srHeaders(),rawSha256:"no-id-two",rows:[noIds]});assertEqual(again.state.inventoryDevices.length,1);assertEqual(again.state.inventoryDevices[0].id,old.state.inventoryDevices[0].id);
+    const mainRow={...noIds,"Тип оборудования":"Контроллер"},main=api.importSrRows(api.createDemoState(),{filename:"main.xlsx",headers:srHeaders(),rawSha256:"main-one",rows:[mainRow]});main.state.inventoryDevices[0].category="other";
+    const mainAgain=api.importSrRows(main.state,{filename:"main.xlsx",headers:srHeaders(),rawSha256:"main-two",rows:[mainRow]});assertEqual(mainAgain.state.inventoryDevices.length,1);assertEqual(mainAgain.state.inventoryDevices[0].id,main.state.inventoryDevices[0].id);assertEqual(mainAgain.state.inventoryDevices[0].category,"controller");
+  });
+
+  test("Все восемь inventory-таблиц получают строки SR без polling history", async () => {
     const rows = api.EQUIPMENT_CATEGORY_CATALOG.map((category, index) => srRow({
       "Тип оборудования": category.id === "controller" ? "controller" : "device",
-      "Тип модели": category.id === "controller" ? "Контроллер" : category.srValue,
+      "Тип модели": category.id === "controller" ? "Контроллер" : category.srType||category.srValue,
       "Наименование": `Без опроса ${index}`,
       "Инвентарный номер": "", "Серийный номер": "", MAC: "", IP: "", "SIP URI": ""
     }));
@@ -1727,7 +1747,7 @@
   test("Dashboard считает все семь категорий", async () => {
     const rows = api.EQUIPMENT_CATEGORY_CATALOG.map((category, index) => srRow({
       "Тип оборудования": category.id === "controller" ? category.srValue : "device",
-      "Тип модели": category.id === "controller" ? "Контроллер" : category.srValue,
+      "Тип модели": category.id === "controller" ? "Контроллер" : category.srType||category.srValue,
       "Инвентарный номер": `CAT-${index}`,
       "Серийный номер": `CAT-SN-${index}`,
       MAC: `02-00-00-00-00-${String(index + 1).padStart(2, "0")}`,
@@ -1735,7 +1755,7 @@
     }));
     const imported = await api.processSrImportRows(api.createDemoState(), { filename: "categories.xlsx", headers: srHeaders(), rows, yieldControl: async () => {} });
     const summary = api.getDashboardSummary(imported.state, { period: "all" });
-    assertEqual(summary.inventory.total, 7);
+    assertEqual(summary.inventory.total, 8);
     api.EQUIPMENT_CATEGORY_IDS.forEach((category) => assertEqual(summary.inventory.byCategory[category], 1, category));
   });
 
@@ -4907,7 +4927,7 @@
 
   test("Пользовательский словарь закрепляет обязательные названия категорий", () => {
     assertEqual(api.UI_TERMS.categories.vcs, "Терминалы ВКС");
-    assertEqual(api.UI_TERMS.categories.controller, "Контроллеры");
+    assertEqual(api.UI_TERMS.categories.controller, "Главные контроллеры");
     assertEqual(api.UI_TERMS.categories.panel, "Панели управления");
     assertEqual(api.formatCategoryLabel("vcs"), "Терминалы ВКС");
     assertEqual(api.formatCategoryLabel("unknown"), "Данные отсутствуют");

@@ -16,6 +16,13 @@ HUAWEI_BOX610 = {"category": "vcs", "manufacturer": "Huawei", "model": "Box 610"
 
 
 class PollingTests(unittest.TestCase):
+    def test_child_controller_uses_existing_readonly_extron_contract(self):
+        seen=[]
+        result=run_plan({"devices":[{**SUPPORTED,"category":"child_controller","ip":"192.0.2.21"}],"collectJson":True,"collectLogs":False,"intervalMinSeconds":0,"intervalMaxSeconds":0},
+            {"ping":lambda *_:{"ok":True},"get_credentials":lambda *_:[{"username":"synthetic","password":"synthetic-only"}],
+             "adapters":{"extron_web_dynamic_resources_v1":lambda device,credentials,options:seen.append((device["category"],options.get("collect_json"),options.get("management_tasks"))) or {"ok":True}}})
+        self.assertTrue(result[0]["ok"]);self.assertEqual(seen,[("child_controller",True,[])])
+
     def test_report_keeps_prerequisite_cause_and_json_subresult(self) -> None:
         target={**HUAWEI_TE20,"ip":"192.0.2.20"}
         action="set_te20_auto_answer_manual"

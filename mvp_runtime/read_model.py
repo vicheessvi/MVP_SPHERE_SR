@@ -20,6 +20,7 @@ from .rf_calendar import CALENDAR_SOURCE, CALENDAR_VERSION, day_kind, period_bou
 from . import polling_reports
 from . import hostname_audit
 from . import project_versions
+from .catalog import resolve_manifest
 
 VERSION = 1
 LABELS = {"users", "projects", "snapshots", "assets", "matchDecisions", "changeSets", "baselineAssignments",
@@ -157,6 +158,20 @@ def label_for(path: str) -> str | None:
     return name if name in LABELS else None
 
 
+def inventory_category(value):
+    role=project_versions.controller_role(value)
+    return "controller" if role=="main" else "child_controller" if role=="child" else text(value.get("category"))
+
+
+def inventory_projection(value):
+    """Derived response only; original payload/checksum remains immutable."""
+    category=inventory_category(value)
+    if category==value.get("category"):return value
+    result={**value,"category":category};manifest=resolve_manifest(result)
+    result["pollingCapability"]={"key":manifest["key"],"support":"implemented" if manifest["protocolStatus"]=="supported" else "not_implemented" if category and manifest["manufacturer"] else "unknown","transport":manifest["transport"],"credentialMode":manifest["credentialMode"]}
+    return result
+
+
 def record(label: str, value: dict) -> tuple:
     if label not in LABELS or not isinstance(value, dict):
         raise WorkspaceError("db_record_invalid")
@@ -175,7 +190,7 @@ def record(label: str, value: dict) -> tuple:
     gap = value.get("silenceGap") or {}
     stamp=text(value.get("capturedAt")) if label=="pollingResults" else text(value.get("deviceLocalTime") or value.get("capturedAt") or value.get("importedAt") or value.get("estimatedAt"))
     return (label, key, text(value.get("deviceId")), stamp,
-            "boot_observation" if observation else text(value.get("kind")), text(value.get("category")), norm(value.get("manufacturerNormalized") or value.get("manufacturerRaw") or value.get("manufacturer")),
+            "boot_observation" if observation else text(value.get("kind")), inventory_category(value) if label=="inventoryDevices" else text(value.get("category")), norm(value.get("manufacturerNormalized") or value.get("manufacturerRaw") or value.get("manufacturer")),
             text(value.get("modelRaw") or value.get("model")), text(value.get("locationId")), text(value.get("domain")),
             int(bool(value.get("deviceVip") or value.get("vip"))), norm(value.get("equipmentOverallStatus")),
             text(value.get("filenameIp") if label=="pollingResults" else value.get("ipNormalized") or value.get("ipRaw") or value.get("ip")), text(value.get("nameRaw") or value.get("deviceName") or value.get("name")),
@@ -200,6 +215,7 @@ class ReadModel:
         connection.create_function("norm", 1, norm, deterministic=True)
         hostname_audit.register_functions(connection)
         project_versions.register_functions(connection)
+        connection.create_function("inventory_support",1,lambda payload:text(inventory_projection(json.loads(payload)).get("pollingCapability",{}).get("support")),deterministic=True)
         connection.execute("PRAGMA temp_store=FILE")
         return connection
 
@@ -333,6 +349,12 @@ class ReadModel:
                     self.rebuild_json_events(c)
                     c.execute("UPDATE rm_control SET ready=1 WHERE id=1")
                     c.execute("PRAGMA optimize")
+            marker=c.execute("SELECT value FROM rm_meta WHERE key='controller_category_rule'").fetchone()
+            if not marker or marker[0]!='sr-controller-roles-v1':
+                changed=c.execute("""UPDATE rm_records SET category=CASE project_controller_role(payload) WHEN 'main' THEN 'controller' WHEN 'child' THEN 'child_controller' ELSE category END
+                    WHERE label='inventoryDevices' AND project_controller_role(payload) IN ('main','child') AND category!=CASE project_controller_role(payload) WHEN 'main' THEN 'controller' ELSE 'child_controller' END""").rowcount
+                c.execute("INSERT OR REPLACE INTO rm_meta VALUES('controller_category_rule','sr-controller-roles-v1')")
+                if changed:c.execute("UPDATE rm_control SET data_revision=data_revision+1 WHERE id=1")
             state = dict(c.execute("SELECT * FROM rm_control WHERE id=1").fetchone())
             return {"ready": bool(state["ready"]), "processed": state["next_part"], "total": total,
                     "revision": f'{state["source_revision"]}:{state["data_revision"]}'}
@@ -411,7 +433,7 @@ class ReadModel:
                     ORDER BY key LIMIT 201""",(label,after,revision,label,after,label,revision)).fetchall()
             else:
                 rows = c.execute("SELECT key,payload FROM rm_records WHERE label=? AND key>? ORDER BY key LIMIT 201", (label, after)).fetchall()
-            return {"revision": revision, "rows": [json.loads(row["payload"]) for row in rows[:200]],
+            return {"revision": revision, "rows": [inventory_projection(json.loads(row["payload"])) if label=="inventoryDevices" else json.loads(row["payload"]) for row in rows[:200]],
                     "next": rows[199]["key"] if len(rows) > 200 else None}
 
     def begin(self, workspace: str, revision: str, mode: str) -> dict:
@@ -973,7 +995,7 @@ class ReadModel:
         return {**result,**self.rows(c,row_query,detail_args,page,size)}
 
     def _view(self, c, name, filters, page, size):
-        if name in ("project-analytics","project-facets"):
+        if name in ("project-analytics","project-facets","project-column-options"):
             return project_versions.view(self,c,name,filters,page,size)
         if name in ("hostname","hostname-overview"):
             scoped={**filters,"current":"yes"};scoped.pop("accounted",None)
@@ -1094,13 +1116,14 @@ class ReadModel:
                     if not isinstance(filters[key],str) or len(filters[key])>128:raise WorkspaceError("db_filter_invalid")
                     where.append(f"coalesce({column},?)=?");args.extend([default,filters[key]])
             if filters.get("support"):
-                where.append("json_extract(payload,'$.pollingCapability.support')=?");args.append(text(filters["support"]))
+                where.append("inventory_support(payload)=?");args.append(text(filters["support"]))
             if filters.get("changed") in ("yes","no","true","false"):
                 where.append(("NOT " if filters["changed"] in ("no","false") else "")+"EXISTS(SELECT 1 FROM rm_records ch WHERE ch.label='deviceChanges' AND ch.device=chosen.key)")
             result=self.rows(c, sql + """ SELECT key id,name,model,ip,domain,location_name locationName,location_address address,is_vip vip,
                 CASE WHEN result_status='success' THEN site_name ELSE '' END siteName,
                 coalesce(result_status,'never') status,result_at lastAt,payload,result FROM chosen WHERE """+" AND ".join(where)+" ORDER BY name,key", args, page, size)
             for row in result["rows"]:
+                row["payload"]=encode(inventory_projection(json.loads(row["payload"])))
                 if row["status"]=="success" and row["result"]:
                     row["siteName"]=site_name(json.loads(row["result"]).get("normalizedData") or {},json.loads(row["payload"]))
                 row.pop("result",None)

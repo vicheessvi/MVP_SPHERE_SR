@@ -1,5 +1,8 @@
 {
   "roles": [
+    {"id":"main-russian","device":{"equipmentTypeRaw":"Контроллер"},"role":"main"},
+    {"id":"child-russian","device":{"rawRow":{"Класс оборудования":"Дочернее устройство","Тип":"Контроллер"}},"role":"child"},
+    {"id":"mixed-compatible-class","device":{"equipmentTypeNormalized":"device","rawRow":{"Класс оборудования":"Дочернее устройство","Тип":"Контроллер"}},"role":"child"},
     {"id":"main","device":{"category":"controller","equipmentTypeRaw":"controller"},"role":"main"},
     {"id":"main-normalized","device":{"equipmentTypeRaw":" Controller ","equipmentTypeNormalized":"controller"},"role":"main"},
     {"id":"child-other","device":{"category":"other","equipmentTypeRaw":"device","modelTypeRaw":"Контроллер"},"role":"child"},

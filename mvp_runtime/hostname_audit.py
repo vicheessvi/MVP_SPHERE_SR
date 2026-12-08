@@ -14,7 +14,7 @@ from .workspace import WorkspaceError
 def load_policy():
     script=(Path(__file__).resolve().parent.parent/"runtime/hostname-policy.js").read_text(encoding="utf-8")
     value=json.loads(script.split("/* HOSTNAME_POLICY_JSON_START */",1)[1].split("/* HOSTNAME_POLICY_JSON_END */",1)[0])
-    categories={"vcs","controller","panel","switch","matrix_switch","scaler","audio_processor"}
+    categories={"vcs","controller","child_controller","panel","switch","matrix_switch","scaler","audio_processor"}
     if (value.get("schemaVersion")!=1 or type(value.get("caseSensitive")) is not bool
             or type(value.get("trimOuterWhitespace")) is not bool or not re.fullmatch(r"[a-z0-9_-]{1,80}",value.get("ruleVersion",""))
             or set(value.get("prefixes",{}))!=categories or any(not re.fullmatch(r"[A-Z][A-Z0-9]{0,15}",item) for item in value["prefixes"].values())):
@@ -111,7 +111,7 @@ def assess(device,record,manifest=None,policy=POLICY):
     source_policy=policy["sources"].get(cap.get("transport"))
     if not source_policy:return result("unconfirmed","network_field_unconfirmed")
     adapter=data.get("adapterKey")
-    if adapter and adapter!=cap.get("key"):return result("unconfirmed","adapter_mismatch")
+    if adapter and adapter!=cap.get("key") and adapter not in source_policy.get("adapterKeyAliases",{}).get(cap.get("key"),[]):return result("unconfirmed","adapter_mismatch")
     model_present,observed,ambiguous=lookup(data,["webBlocks","Device Info","Model"])
     model_value=source_string(observed,source_policy.get("allowResultEnvelope") is True)
     token=lambda value:re.sub(r"[^a-z0-9]","",str(value).casefold())

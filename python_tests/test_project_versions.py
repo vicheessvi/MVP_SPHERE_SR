@@ -58,18 +58,61 @@ class ProjectViewTests(unittest.TestCase):
         self.assertEqual(self.view({"controllerRole":"child"})["denominator"],2)
         self.assertEqual(self.view({"search":"020000000010"})["denominator"],1)
 
+    def test_known_pair_survives_late_failure_period_and_singleton(self):
+        self.publish([self.poll("a-failure","a",7,None,ok=False)])
+        row=next(r for r in self.view()["rows"] if r["id"]=="a")
+        self.assertEqual(row["projectVersion"],"1.1");self.assertEqual(row["previousVersion"],"1.0")
+        old=next(r for r in self.view({"period":"custom","dateFrom":"2026-12-06","dateTo":"2026-12-08"})["rows"] if r["id"]=="a")
+        self.assertEqual(old["projectVersion"],"1.1");self.assertFalse(old["withinPeriod"]);self.assertEqual(old["change"],"unknown")
+        self.publish([self.poll("c-single","c",5,"8.0","4.0 (build 1)")])
+        result=self.view({"projectVersion":"8.0"});single=result["rows"][0]
+        self.assertEqual(result["total"],1);self.assertEqual(single["change"],"unknown");self.assertEqual(single["firmwareVersion"],"4.0")
+        self.assertEqual(sum(r["devices"] for r in result["summary"]["versionGroups"]),result["denominator"])
+
+    def test_header_options_literal_search_and_same_scope(self):
+        revision=self.model.bootstrap(self.workspace)["revision"]
+        for column,value in (("change","changed"),("projectVersion","1.1"),("previousVersion","1.0"),("locationId","room"),("ip","192.0.2.10"),("mac","020000000010")):
+            data=self.model.view(self.workspace,revision,"project-column-options",{"column":column},0,1)
+            self.assertLessEqual(len(data["options"]),1)
+            selected=self.view({column:value});self.assertTrue(any(r["id"]=="a" for r in selected["rows"]))
+        empty=self.model.view(self.workspace,revision,"project-column-options",{"column":"ip","columnSearch":"%_"})
+        self.assertEqual(empty["options"],[])
+        mac=self.model.view(self.workspace,revision,"project-column-options",{"column":"mac","columnSearch":"02:00:00:00:00:10"})
+        self.assertEqual(mac["options"][0]["value"],"020000000010");self.assertEqual(mac["options"][0]["label"],"02-00-00-00-00-10")
+
+    def test_derived_controller_category_migration_preserves_sources(self):
+        with closing(self.model.connect(self.workspace)) as c,c:
+            c.execute("UPDATE rm_records SET category='other' WHERE label='inventoryDevices' AND key='b'")
+            c.execute("DELETE FROM rm_meta WHERE key='controller_category_rule'")
+            before=[tuple(r) for r in c.execute("SELECT key,payload,checksum FROM rm_records ORDER BY label,key")]
+        revision=self.model.bootstrap(self.workspace)["revision"];self.model.prepare(self.workspace)
+        current=self.model.bootstrap(self.workspace)["revision"];self.assertNotEqual(revision,current)
+        rows=self.model.context(self.workspace,current,"inventoryDevices")["rows"]
+        self.assertEqual(next(r for r in rows if r["id"]=="b")["category"],"child_controller")
+        self.assertEqual(next(r for r in rows if r["id"]=="b")["pollingCapability"]["support"],"implemented")
+        self.assertEqual(len([r for r in rows if r["id"]=="b"]),1)
+        self.model.prepare(self.workspace);self.assertEqual(self.model.bootstrap(self.workspace)["revision"],current)
+        with closing(self.model.connect(self.workspace)) as c:after=[tuple(r) for r in c.execute("SELECT key,payload,checksum FROM rm_records ORDER BY label,key")]
+        self.assertEqual(before,after)
+
+    def test_metadata_column_options_do_not_read_polling_history(self):
+        with patch.object(project,"_frames",side_effect=AssertionError("history must not be read")):
+            for column in ("ip","mac","locationId"):
+                result=self.model.view(self.workspace,self.model.bootstrap(self.workspace)["revision"],"project-column-options",{"column":column})
+                self.assertTrue(result["options"])
+
     def test_period_keeps_predecessor_and_latest_precedes_firmware_filter(self):
         result=self.view({"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-04"});row=next(r for r in result["rows"] if r["id"]=="a")
         self.assertEqual(row["previousVersion"],"1.0");self.assertEqual(row["projectVersion"],"1.1");self.assertEqual(row["change"],"changed")
         result=self.view({"firmwareVersion":"3.0"});self.assertEqual(result["denominator"],1);self.assertEqual(result["rows"][0]["id"],"b")
         self.assertEqual(self.view({"mode":"history","change":"changed"})["total"],1)
 
-    def test_reference_failed_latest_and_no_unbound_child_recovery(self):
-        result=self.view({"model":"model a","referenceProjectVersion":"1.1"});self.assertEqual(result["rows"][0]["referenceStatus"],"match")
+    def test_manual_version_failed_latest_and_no_unbound_child_recovery(self):
+        result=self.view({"projectVersion":"1.1"});self.assertEqual(result["rows"][0]["id"],"a")
         failure=self.poll("a-failure","a",5,None,"3.1",False);unbound={**self.poll("unbound",None,6,"9.0"),"matchStatus":"category_conflict","filename":"192.0.2.11.json"}
         self.publish([failure,unbound])
-        rows={r["id"]:r for r in self.view()["rows"]};self.assertIsNone(rows["a"]["projectVersion"]);self.assertEqual(rows["a"]["change"],"unknown");self.assertEqual(rows["c"]["reason"],"no_poll")
-        with self.assertRaises(WorkspaceError):self.view({"referenceProjectVersion":"1.1"})
+        rows={r["id"]:r for r in self.view()["rows"]};self.assertEqual(rows["a"]["projectVersion"],"1.1");self.assertEqual(rows["a"]["change"],"changed");self.assertEqual(rows["c"]["reason"],"no_poll")
+        self.assertEqual(self.view({"projectVersion":"missing"})["total"],0)
 
     def test_readonly_pages_and_scalar_facets(self):
         with closing(self.model.connect(self.workspace)) as c:before=[tuple(r) for r in c.execute("SELECT label,key,checksum FROM rm_records ORDER BY label,key")]
@@ -87,21 +130,21 @@ class ProjectViewTests(unittest.TestCase):
         self.model.batch(self.workspace,token,"inventoryDevices",devices);self.model.finish(self.workspace,token)
         self.publish([self.poll("replacement-poll","replacement",7,"9.0")])
         row=next(r for r in self.view()["rows"] if r["id"]=="replacement")
-        self.assertEqual(row["change"],"first");self.assertIsNone(row["previousVersion"])
+        self.assertEqual(row["change"],"unknown");self.assertEqual(row["projectVersion"],"9.0");self.assertIsNone(row["previousVersion"])
 
     def test_duplicates_conflicts_and_read_part_proof(self):
         copy={**self.polls[1],"id":"a-copy"};self.publish([copy])
-        self.assertEqual(self.view({"mode":"history"})["total"],4)
+        self.assertEqual(self.view()["total"],3)
         conflict={**copy,"id":"a-conflict","normalizedData":{"ok":True,"webBlocks":{"Project Info":{"Version":"9.0"},"Firmware":{"Version":"3.1"}}}}
         self.publish([conflict]);row=next(r for r in self.view()["rows"] if r["id"]=="a")
-        self.assertEqual(row["reason"],"conflicting_versions");self.assertIsNone(row["projectVersion"])
+        self.assertEqual(row["projectVersion"],"1.0");self.assertEqual(row["newerUnusable"],1)
         proof={**self.poll("a-proof","a",6,"1.2","3.2",False),"normalizedData":{"ok":False,"pollingDiagnostics":{"jsonStatus":"success"},"webBlocks":{"Project Info":{"Version":"1.2"},"Firmware":{"Version":"3.2"}}}}
         self.publish([proof]);row=next(r for r in self.view()["rows"] if r["id"]=="a");self.assertEqual(row["projectVersion"],"1.2")
 
     def test_denormalized_columns_do_not_hide_invalid_original_values(self):
         for index,value in enumerate((100000000000000000,1e21,"1\n2"),7):
             self.publish([self.poll("invalid-"+str(index),"a",index,value)])
-            row=next(r for r in self.view()["rows"] if r["id"]=="a");self.assertIsNone(row["projectVersion"])
+            row=next(r for r in self.view()["rows"] if r["id"]=="a");self.assertEqual(row["projectVersion"],"1.1")
 
     def test_export_scope_prepares_once_and_closes_without_record_writes(self):
         revision=self.model.bootstrap(self.workspace)["revision"];filters={"exportId":"synthetic-export","asOf":"2026-12-08T10:00:00Z"}
@@ -127,14 +170,14 @@ class ProjectViewTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"),"Node is development-only")
     def test_sql_matches_js_reference(self):
         data={"devices":self.devices,"locations":[{"id":"room","name":"Current room","address":"Current address"}],"pollingResults":self.polls}
-        for filters in ({},{"mode":"history"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-04"},{"controllerRole":"child"},{"firmwareVersion":"3.0"},{"model":"model a","referenceProjectVersion":"1.1"},{"search":"02:00:00:00:00:10"}):
+        for filters in ({},{"projectVersion":"1.1"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-04"},{"period":"custom","dateFrom":"2026-12-06","dateTo":"2026-12-08"},{"controllerRole":"child"},{"firmwareVersion":"3.0"},{"previousVersion":"1.0"},{"ip":"192.0.2.10"},{"mac":"02-00-00-00-00-10"},{"change":"unknown"},{"search":"02:00:00:00:00:10"}):
             filters={**filters,"asOf":"2026-12-08T10:00:00.000Z"};sql=self.view(filters)
             script="let s='';for await(const c of process.stdin)s+=c;const x=JSON.parse(s);process.stdout.write(JSON.stringify(require('./runtime/project-version-audit').buildView(x.data,{filters:x.filters})));"
             result=subprocess.run(["node","-e","(async()=>{"+script+"})().catch(e=>{console.error(e.message);process.exit(1);});"],cwd=Path(__file__).resolve().parents[1],input=json.dumps({"data":data,"filters":filters}),text=True,capture_output=True,encoding="utf-8",check=True)
             js=json.loads(result.stdout)
             for key in ("denominator","total","matchedDevices","summary","firmwareVersions","period"):self.assertEqual(sql[key],js[key],(filters,key))
             for left,right in zip(sql["rows"],js["rows"]):
-                for key in ("id","role","projectVersion","firmwareVersion","previousVersion","change","referenceStatus","at","timeBasis","sourceCount"):self.assertEqual(left[key],right[key],(filters,key))
+                for key in ("id","role","projectVersion","firmwareVersion","previousVersion","change","withinPeriod","newerUnusable","at","timeBasis","sourceCount"):self.assertEqual(left[key],right[key],(filters,key))
 
 
 if __name__=="__main__":unittest.main()

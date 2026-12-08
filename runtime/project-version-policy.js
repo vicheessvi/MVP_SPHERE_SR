@@ -3,13 +3,14 @@
   const policy=/* PROJECT_VERSION_POLICY_JSON_START */
   {
     "schemaVersion": 1,
-    "ruleVersion": "controller-project-analytics-v1",
+    "ruleVersion": "controller-project-known-pairs-v2",
     "classFields": ["equipmentTypeRaw", "equipmentTypeNormalized"],
     "typeFields": ["modelTypeRaw", "modelTypeNormalized"],
     "classHeaders": ["Класс оборудования", "Тип оборудования"],
     "typeHeaders": ["Тип", "Тип модели", "Тим"],
     "mainClass": "controller",
     "childClass": "device",
+    "classAliases": {"controller": "controller", "контроллер": "controller", "device": "device", "дочернее устройство": "device"},
     "childType": "контроллер",
     "projectPath": ["webBlocks", "Project Info", "Version"],
     "firmwarePath": ["webBlocks", "Firmware", "Version"],

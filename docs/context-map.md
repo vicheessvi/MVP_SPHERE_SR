@@ -1,5 +1,21 @@
 # Карта контекста
 
+## Feature 071 — последние пригодные версии и глобальные типы контроллеров
+
+- `specs/071-project-version-controller-types/`, ADR-0075 supersedes semantics070.
+- Shared project policy: localized/technical main/child aliases, one device/type.
+  `project_versions.py`/`project-version-audit.js`: last two known per-device,
+  period carry-forward, separate versionUnknown/comparison, firmware name cleanup.
+- `project-version-view.js`: unified table/manual version filter/six accessible
+  header popovers; `project-column-options` bounded search/self-filter exclusion.
+  Same selection for rings/table/all-row XLSX; prepared export safeguards unchanged.
+- `app.js`/product/device catalog: child classification/JSON routing, primary
+  label, existing Extron transport, stable legacy fallback identity. No new writes.
+- `read_model.py`: derived category migration/response only, source key/payload/
+  checksum stable. `hostname-policy` eight categories + narrow historical adapter alias.
+- Regression/parity/browser tests plus 26k controllers/1m unrelated events;
+  synthetic inputs only, no vendor network or original JSON/XML re-read.
+
 ## Feature 070 — версии проектов главных и дочерних контроллеров
 
 - `specs/070-controller-project-analytics/`, ADR-0074: module-only SR roles,
