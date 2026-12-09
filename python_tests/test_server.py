@@ -226,7 +226,7 @@ class ServerTests(unittest.TestCase):
         self.harness.server.state.workspace_store=store;workspace=store.select(selected)["workspaceId"];model=ReadModel(store);model.prepare(workspace)
         revision=model.bootstrap(workspace)["revision"];cookie,csrf=self.harness.session(unlock=False)
         headers=self._mutation_headers(cookie,csrf,**{"Content-Type":"application/json"})
-        names=("project-analytics","project-facets","project-export","project-export-verify","project-export-close")
+        names=("project-analytics","project-facets","project-export","project-export-verify","project-export-close","connection-analytics","connection-facets","connection-column-options","connection-export","connection-export-verify","connection-export-close")
         def body(name,rev=revision):return json.dumps({"workspace":workspace,"action":"view","revision":rev,"name":name,"filters":{"exportId":"synthetic-guard"},"size":100})
         for name in names:
             self.assertEqual(self.harness.request("POST","/api/workspace/db",headers=headers,body=body(name))[0],403)
@@ -237,6 +237,10 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status,200,response);self.assertTrue(json.loads(response)["prepared"])
         self.assertEqual(self.harness.request("POST","/api/workspace/db",headers=headers,body=body("project-export-verify","stale"))[0],409)
         self.assertEqual(self.harness.request("POST","/api/workspace/db",headers=headers,body=body("project-export-close","stale"))[0],200)
+        status,_,response=self.harness.request("POST","/api/workspace/db",headers=headers,body=body("connection-export"))
+        self.assertEqual(status,200,response);self.assertEqual(json.loads(response)["analysisKind"],"connection")
+        self.assertEqual(self.harness.request("POST","/api/workspace/db",headers=headers,body=body("connection-export-verify","stale"))[0],409)
+        self.assertEqual(self.harness.request("POST","/api/workspace/db",headers=headers,body=body("connection-export-close","stale"))[0],200)
         self.assertFalse(self.harness.server.state.jobs)
 
     def test_import_progress_is_session_scoped_and_does_not_wait_for_database(self) -> None:

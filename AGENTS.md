@@ -4,7 +4,7 @@
 
 Проект подготовлен к дальнейшему редактированию через ИИ-агента и GitHub SpecKit.
 
-- Видение: `docs/project-vision.md`. Текущая feature: `specs/072-firmware-version-analytics/`; DB-first архитектура feature 061 сохраняется.
+- Видение: `docs/project-vision.md`. Текущая feature: `specs/073-connection-error-analytics/`; DB-first архитектура feature 061 сохраняется.
 - Интерфейс: Windows, HTML5, CSS3, Vanilla JavaScript, browser File/System Access API, vendored SheetJS CE 0.20.3.
 - Production runtime автоматического опроса: установленный Python 3.11+ и только стандартная библиотека; `START_MVP_SPHERE_SR.py` открывает авторизованную loopback-сессию.
 - Node.js используется только при разработке для JavaScript regression/reference checks и не требуется пользователю.
@@ -16,6 +16,23 @@
 - Feature 061: миллион событий — контрольный масштаб, не лимит.
 
 ## Правила работы агента
+
+- Feature 073 / ADR-0078: connection-errors uses its own readonly connection-*
+  engine/view, not version-pair semantics. Only stored authorization_error and
+  network_unreachable for accepted bindings/current SR; device+status rows/count(*)
+  retained by explicit administrator confirmation. Cases/row groups/unique devices
+  are separate. Period before grouping, trusted observation else limited file time;
+  undated included only all-period, never importedAt. Cohorts auth_only/network_only/
+  both refer to selected area and are mutually exclusive. No current-health claim.
+  Nine bounded header filters, literal search/pages<=100, count exact/range,
+  same table/rings/full literal XLSX selection; hidden loc/address/MAC default off,
+  wrench before title, local DOM-only visibility. Own lifecycle/cache/abort/stale
+  guards native and file://; pending disabled selects retain chosen draft.
+  Shared current-SR metadata helper and pure version ring/wrench/XLSX widgets only;
+  project/firmware semantics unchanged. Error-only partial index is derived,
+  no source/record/checksum/rebinding/import/vendor request changes. Prepared export
+  trusted connection namespace retains owning-thread/revision/final verify/admin/
+  Origin/CSRF/cancel/idle guards. Legacy generic route/helpers remain compatible.
 
 - Feature 072 / ADR-0077: firmware-versions screen uses shared mode-aware readonly
   Hotfix: _compact_sql must pass only an object normalizedData document to

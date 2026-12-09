@@ -204,10 +204,11 @@ def _search(haystack,query):
     return 0
 
 
-def _devices(model,c,f):
+def _devices(model,c,f,controller_only=None):
+    controller_only=f.get("analysisKind")!="firmware" if controller_only is None else controller_only
     base={key:f[key] for key in ("domain","category","manufacturer","model","locationId","address","vip") if f.get(key)}
     sql,args=model.cte(c,{**base,"current":"yes"})
-    role="CASE d.category WHEN 'controller' THEN 'main' WHEN 'child_controller' THEN 'child' ELSE '' END" if f.get("analysisKind")=="firmware" else "project_controller_role(d.payload)"
+    role="project_controller_role(d.payload)" if controller_only else "CASE d.category WHEN 'controller' THEN 'main' WHEN 'child_controller' THEN 'child' ELSE '' END"
     c.execute("CREATE TEMP TABLE pv_devices AS "+sql+""" SELECT d.key id,coalesce(nullif(d.name,''),nullif(d.model,''),'Без имени') name,d.maker manufacturerKey,coalesce(nullif(json_extract(d.payload,'$.manufacturerRaw'),''),d.maker) manufacturer,
         coalesce(json_extract(d.payload,'$.modelRaw'),d.model) model,d.domain,d.loc locationId,
         coalesce(d.location_name,'') locationName,coalesce(d.location_address,'') address,d.ip,
@@ -215,25 +216,39 @@ def _devices(model,c,f):
         d.is_vip vip,coalesce(json_extract(d.payload,'$.serialNumber'),'') serial,
         coalesce(json_extract(d.payload,'$.inventoryNumber'),'') inventory,
         """+role+""" role,coalesce(nullif(d.category,''),'other') category FROM devices d""",args)
-    if f.get("analysisKind")!="firmware":c.execute("DELETE FROM pv_devices WHERE role=''")
-    if f.get("analysisKind")!="firmware" and f.get("controllerRole") not in (None,"all"):c.execute("DELETE FROM pv_devices WHERE role!=?",(f["controllerRole"],))
+    if controller_only:c.execute("DELETE FROM pv_devices WHERE role=''")
+    if controller_only and f.get("controllerRole") not in (None,"all"):c.execute("DELETE FROM pv_devices WHERE role!=?",(f["controllerRole"],))
     if f.get("search"):c.execute("DELETE FROM pv_devices WHERE NOT project_search(name||' '||model||' '||manufacturer||' '||ip||' '||domain||' '||locationName||' '||address||' '||serial||' '||inventory||' |mac|'||mac,?)",(f["search"],))
     if f.get("ip"):c.execute("DELETE FROM pv_devices WHERE ip!=?",(f["ip"],))
     if f.get("mac"):c.execute("DELETE FROM pv_devices WHERE project_compact_mac(mac)!=?",(f["mac"],))
     c.execute("CREATE UNIQUE INDEX pv_device_key ON pv_devices(id)")
 
 
-def facets(model,c,raw):
-    f=filters_for(raw,False);_devices(model,c,{"analysisKind":f["analysisKind"],"controllerRole":f["controllerRole"],"search":f.get("search"),"vip":f.get("vip")})
-    result={};selected={"controllerRole":f["controllerRole"]};where=[];args=[]
-    chain=[("domain","domains"),*([("category","categories")] if f["analysisKind"]=="firmware" else []),("manufacturer","manufacturers"),("model","models"),("locationId","locations"),("address","addresses")]
+def device_scope(model,c,f):
+    """Current SR metadata for non-version consumers, without controller semantics."""
+    _devices(model,c,f,controller_only=False)
+
+
+def metadata_facets(c,f,include_category=False,limit=None):
+    result={};selected=({"controllerRole":f["controllerRole"]} if f.get("controllerRole") else {});where=[];args=[]
+    chain=[("domain","domains"),*([("category","categories")] if include_category else []),("manufacturer","manufacturers"),("model","models"),("locationId","locations"),("address","addresses")]
     for key,name in chain:
         column="manufacturerKey" if key=="manufacturer" else key;label="locationName" if key=="locationId" else "manufacturer" if key=="manufacturer" else column
-        rows=[dict(row) for row in c.execute(f"SELECT norm({column}) value,min({label}) label,min(address) address FROM pv_devices WHERE norm({column})!=''"+(" AND "+" AND ".join(where) if where else "")+f" GROUP BY norm({column}) ORDER BY label",args)]
-        result[name]=[{k:v for k,v in row.items() if k!="address" or key=="locationId"} for row in rows]
+        scoped="norm("+column+")!=''"+(" AND "+" AND ".join(where) if where else "")
+        query=f"SELECT norm({column}) value,min({label}) label,min(address) address FROM pv_devices WHERE "+scoped+f" GROUP BY norm({column}) ORDER BY label"
+        rows=[dict(row) for row in c.execute(query+(" LIMIT ?" if limit else ""),[*args,limit] if limit else args)]
         chosen=norm(f.get(key))
+        if limit and chosen and not any(row["value"]==chosen for row in rows):
+            found=c.execute(query.replace(" GROUP BY",f" AND norm({column})=? GROUP BY"),[*args,chosen]).fetchone()
+            if found:rows=rows[:max(0,limit-1)]+[dict(found)]
+        result[name]=[{k:v for k,v in row.items() if k!="address" or key=="locationId"} for row in rows]
         if chosen and any(row["value"]==chosen for row in rows):where.append(f"norm({column})=?");args.append(chosen);selected[key]=chosen
     return {**result,"selected":selected}
+
+
+def facets(model,c,raw):
+    f=filters_for(raw,False);_devices(model,c,{"analysisKind":f["analysisKind"],"controllerRole":f["controllerRole"],"search":f.get("search"),"vip":f.get("vip")})
+    return metadata_facets(c,f,include_category=f["analysisKind"]=="firmware")
 
 
 def _narrow_sql(document,tree,counter,wrappers=0):

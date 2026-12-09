@@ -57,6 +57,7 @@
   const POLLING_REPORT = global.MVP_POLLING_REPORT || (typeof module === "object" && module.exports ? require("./runtime/polling-report") : null);
   const HOSTNAME_AUDIT = global.MVP_HOSTNAME_AUDIT || (typeof require === "function" ? require("./runtime/hostname-audit") : null);
   const PROJECT_AUDIT = global.MVP_PROJECT_VERSION_AUDIT || (typeof require === "function" ? require("./runtime/project-version-audit") : null);
+  const CONNECTION_AUDIT = global.MVP_CONNECTION_ERRORS_AUDIT || (typeof require === "function" ? require("./runtime/connection-errors-audit") : null);
   if (!CREDENTIAL_POOL) throw new Error("Модуль проверки учётных данных не загружен");
   const TE_LOG_EVENTS = global.MVP_HUAWEI_TE_LOG_EVENTS || (typeof module === "object" && module.exports ? require("./runtime/huawei-te-log-events") : null);
   if (!TE_LOG_EVENTS) throw new Error("Модуль анализа логов Huawei TE не загружен");
@@ -6920,7 +6921,7 @@
   let manualAnalyticsState=null,manualAnalyticsRevision=0;
   let operationTimer=null,operationSequence=0,importProgressLastRender=0;
   const dbViews = global.MVP_DB_VIEWS?.createController?.({
-    request: (action,data,options)=>!ui.dbMode&&["project-","firmware-"].some(prefix=>["analytics","facets","column-options","export","export-close","export-verify"].some(suffix=>data?.name===prefix+suffix))?manualProjectRequest(data):!ui.dbMode&&["hostname","hostname-overview","facets"].includes(data?.name)?manualHostnameRequest(data):dbRequest(action,data,options),
+    request: (action,data,options)=>!ui.dbMode&&data?.name?.startsWith("connection-")?manualConnectionRequest(data):!ui.dbMode&&["project-","firmware-"].some(prefix=>["analytics","facets","column-options","export","export-close","export-verify"].some(suffix=>data?.name===prefix+suffix))?manualProjectRequest(data):!ui.dbMode&&["hostname","hostname-overview","facets"].includes(data?.name)?manualHostnameRequest(data):dbRequest(action,data,options),
     render,
     update: updateDatabasePanel,
     updateFilters: updateDatabaseFilters,
@@ -7048,7 +7049,15 @@
   function prepareManualAnalytics(force=false){
     if(force||manualAnalyticsState!==state||!String(dbViews.revision||"").startsWith("session:")){manualAnalyticsState=state;manualAnalyticsRevision+=1;dbViews.setRevision({revision:"session:"+manualAnalyticsRevision,manual:true});}
   }
-  function isBoundedManualRoute(){return ["hostname","hostname-overview","project-versions","firmware-versions"].includes(MODULE_CATALOG.find(item=>item.route===ui.route)?.renderer);}
+  function isBoundedManualRoute(){return ["hostname","hostname-overview","project-versions","firmware-versions","connection-errors"].includes(MODULE_CATALOG.find(item=>item.route===ui.route)?.renderer);}
+  async function manualConnectionRequest(query){
+    if(query.name==="connection-export-close")return {closed:true};
+    if(query.revision!=="session:"+manualAnalyticsRevision){const error=new Error("workspace_revision_conflict");error.safeCode="workspace_revision_conflict";throw error;}
+    if(query.name==="connection-export-verify")return {verified:true,revision:query.revision};
+    await cooperativeBrowserYield();
+    const data={devices:state.inventoryDevices,locations:state.locations,pollingResults:state.pollingResults},filters={...query.filters};delete filters.exportId;
+    return {...(query.name==="connection-facets"?CONNECTION_AUDIT.buildFacets(data,filters):query.name==="connection-column-options"?CONNECTION_AUDIT.columnOptions(data,{...query,filters}):CONNECTION_AUDIT.buildView(data,{...query,filters})),revision:query.revision,page:query.page,pageSize:query.size};
+  }
   async function manualProjectRequest(query){
     const kind=query.name.startsWith("firmware-")?"firmware":"project",name=query.name.replace("firmware-","project-");
     if(name==="project-export-close")return {closed:true};
@@ -7101,7 +7110,7 @@
     const next=template.content.querySelector("[data-db-panel]");
     if(!next)return false;
     panel.replaceWith(next);
-    if(["hostname","project-versions","firmware-versions"].includes(descriptor.renderer))updateDatabaseFilters(template.innerHTML);
+    if(["hostname","project-versions","firmware-versions","connection-errors"].includes(descriptor.renderer))updateDatabaseFilters(template.innerHTML);
     return true;
   }
 
@@ -7115,7 +7124,7 @@
       const target=form.elements.namedItem(select.name);
       if(target){target.innerHTML=select.innerHTML;target.disabled=select.disabled;target.value=select.value;}
     }
-    if(next.matches?.("[data-project-filters]"))for(const control of next.querySelectorAll("input")){
+    if(next.matches?.("[data-project-filters],[data-connection-filters]"))for(const control of next.querySelectorAll("input")){
       const target=form.elements.namedItem(control.name);if(target){if(target.value!==control.value)target.value=control.value;target.disabled=control.disabled;}
     }
     const status=form.querySelector(".db-filter-state");
@@ -8043,8 +8052,8 @@
     if (ui.dbMode && ["dashboard","reboots","project-versions","firmware-versions","connection-errors","equipment","inventory","hostname","hostname-overview"].includes(descriptor.renderer)) {
       return dbViews.render({ ...descriptor, category: descriptor.category||INVENTORY_ROUTE[descriptor.route]?.category });
     }
-    if(["hostname","hostname-overview","project-versions","firmware-versions"].includes(descriptor.renderer)){
-      if(!(["project-versions","firmware-versions"].includes(descriptor.renderer)?PROJECT_AUDIT:HOSTNAME_AUDIT)||!dbViews)return '<section class="card warning-panel"><h1>Нужно обновить модуль аналитики</h1><p>Обновите проект целиком; исходные данные не изменены.</p></section>';
+    if(["hostname","hostname-overview","project-versions","firmware-versions","connection-errors"].includes(descriptor.renderer)){
+      if(!(descriptor.renderer==="connection-errors"?CONNECTION_AUDIT:["project-versions","firmware-versions"].includes(descriptor.renderer)?PROJECT_AUDIT:HOSTNAME_AUDIT)||!dbViews)return '<section class="card warning-panel"><h1>Нужно обновить модуль аналитики</h1><p>Обновите проект целиком; исходные данные не изменены.</p></section>';
       prepareManualAnalytics();return dbViews.render({...descriptor,category:descriptor.category});
     }
     if(ui.dbMode && !(descriptor.renderer==="upload"&&ui.dbSourcesVisible))dbViews.deactivate();

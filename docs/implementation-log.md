@@ -2,6 +2,24 @@
 
 Этот журнал фиксирует только значимые изменения проекта.
 
+## 2026-12-09 — интерактивные «Ошибки при подключении»
+
+Feature073 / ADR-0078, Full SpecKit. Администратор подтвердил прежние строки
+«устройство + тип ошибки» с раздельными cases/unique devices. Новый connection-*
+readonly SQL/reference engine применяет период до группировки, принимает только
+прежние подтверждённые статусы авторизации/сети и stable accepted current SR IDs.
+Неизвестная дата явная, не дата импорта; другие ошибки/старые SR не подменяют данные.
+Девять header popovers с поиском/порциями/сбросом, count exact/range. Общие условия
+для таблицы, трёх live rings (cases vs unique device cohorts/categories) и полного
+literal XLSX с summary/conditions/provenance, hidden metadata, Worker/progress/cancel.
+Ключик слева от заголовка; три default-off toggles локальны, без нового расчёта.
+В браузере выявлен и исправлен pending-select draft race; native/file:// lifecycle,
+source/revision/namespace, module isolation и прежние polling/write guards сохранены.
+Проверки и измерения — в specs/073-connection-error-analytics/validation.md.
+Для обновления — полный проект и перезапуск Python после сохранения/завершения задач;
+не удалять базу и не переимпортировать SR/JSON/логи. Создаётся только производный
+индекс двух статусов, исходники/контрольные суммы/схемы опросов не меняются.
+
 ## 2026-12-09 — hotfix «Расчёт не подтверждён» анализа проектов
 
 Воспроизведён db_query_failed/malformed JSON на корректной сохранённой записи,

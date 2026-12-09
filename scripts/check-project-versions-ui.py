@@ -70,7 +70,7 @@ def main(analysis_kind="project",device_factory=None,polls_factory=None):
                 with closing(model.connect(workspace)) as c,c:model.put(c,"events:te",[{"id":f"unrelated-{i}","deviceId":f"unrelated-{i%100}","kind":"unknown_start","deviceLocalTime":"2026-12-01 10:00:00"} for i in range(first,min(first+1000,args.events))])
                 if (first+1000)%100000==0:print(json.dumps({"unrelatedEvents":first+1000}),flush=True)
             before=fingerprint(model,workspace);revision=model.bootstrap(workspace)["revision"]
-            cases=({},{"currentVersion":"2.0"},{"category":"vcs"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05","change":"changed"}) if analysis_kind=="firmware" else ({},{"projectVersion":"1.1"},{"model":"model a","previousVersion":"1.0"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05","controllerRole":"child"})
+            cases=({},{"status":"authorization_error"},{"cohort":"both"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05"}) if analysis_kind=="connection" else ({},{"currentVersion":"2.0"},{"category":"vcs"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05","change":"changed"}) if analysis_kind=="firmware" else ({},{"projectVersion":"1.1"},{"model":"model a","previousVersion":"1.0"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05","controllerRole":"child"})
             for filters in cases:
                 started=time.monotonic();result=model.view(workspace,revision,analysis_kind+"-analytics",filters,0,50);size=len(json.dumps(result).encode())
                 assert len(result["rows"])<=50 and size<150000
@@ -104,7 +104,8 @@ def main(analysis_kind="project",device_factory=None,polls_factory=None):
             cookies=SimpleCookie();cookies.load(headers["Set-Cookie"]);cookie=cookies["mvp_sphere_session"].value
             status,_,body=request("GET","/api/session");assert status==200;csrf=json.loads(body)["csrfToken"]
             status,_,_=request("POST","/api/admin/setup",{"username":"synthetic-admin","password":secrets.token_urlsafe(24)});assert status==200
-            result=subprocess.run(["node",str(ROOT/("scripts/check-firmware-versions-ui.js" if analysis_kind=="firmware" else "scripts/check-project-versions-ui.js"))],input=json.dumps({"url":origin,"cookie":cookie,"file":(ROOT/"index.html").as_uri()}),cwd=ROOT,text=True,encoding="utf-8",capture_output=True,timeout=180)
+            script={"firmware":"check-firmware-versions-ui.js","connection":"check-connection-errors-ui.js"}.get(analysis_kind,"check-project-versions-ui.js")
+            result=subprocess.run(["node",str(ROOT/"scripts"/script)],input=json.dumps({"url":origin,"cookie":cookie,"file":(ROOT/"index.html").as_uri()}),cwd=ROOT,text=True,encoding="utf-8",capture_output=True,timeout=240)
             if result.returncode:print(result.stderr,file=sys.stderr);raise SystemExit(result.returncode)
             assert fingerprint(model,workspace)==before and model.bootstrap(workspace)["revision"]==revision
             print(result.stdout.strip());print(json.dumps({"syntheticDatabaseUnchanged":True,"controllers":count}))

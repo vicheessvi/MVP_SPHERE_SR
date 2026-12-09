@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import Future,TimeoutError
-from . import project_versions
+from . import project_versions,connection_errors
 from .workspace import WorkspaceError
 
 _LOCK=threading.Lock()
@@ -42,7 +42,7 @@ class _Scope:
             self.cancel();raise WorkspaceError("db_query_timeout")
 
     def _run(self):
-        c=None;meta=None
+        c=None;meta=None;engine=connection_errors if self.key[2]=='connection' else project_versions
         try:
             while not self.stopped.is_set():
                 try:job=self.jobs.get(timeout=IDLE_SECONDS)
@@ -55,10 +55,10 @@ class _Scope:
                         if self.model.revision(c)!=self.revision:raise WorkspaceError("workspace_revision_conflict")
                     c.set_progress_handler(lambda:int(self.stopped.is_set() or time.monotonic()-started>45),10000)
                     if meta is None:
-                        meta=project_versions.prepare_scope(self.model,c,self.filters)
-                        project_versions.freeze_export(c);c.commit()
+                        meta=engine.prepare_scope(self.model,c,self.filters)
+                        engine.freeze_export(c);c.commit()
                     if self.stopped.is_set():raise WorkspaceError("db_export_cancelled")
-                    result=project_versions.export_page(c,meta,page,size)
+                    result=engine.export_page(c,meta,page,size)
                     result.update(revision=self.revision,page=page,pageSize=size,elapsedMs=round((time.monotonic()-started)*1000),prepared=True)
                     future.set_result(result)
                 except BaseException as error:
@@ -79,12 +79,13 @@ def _key(model,workspace,filters):
     identifier=filters.get("exportId") if isinstance(filters,dict) else None
     if not isinstance(identifier,str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,120}",identifier):raise WorkspaceError("db_filter_invalid")
     kind=filters.get("analysisKind") or "project"
-    if kind not in ("project","firmware"):raise WorkspaceError("db_filter_invalid")
+    if kind not in ("project","firmware","connection"):raise WorkspaceError("db_filter_invalid")
     return (id(model.store),workspace,kind,identifier)
 
 
 def query(model,workspace,revision,filters,page,size):
-    key=_key(model,workspace,filters);values={k:v for k,v in filters.items() if k!="exportId"};project_versions.filters_for(values)
+    key=_key(model,workspace,filters);values={k:v for k,v in filters.items() if k!="exportId"}
+    (connection_errors if key[2]=='connection' else project_versions).filters_for(values)
     signature=json.dumps([key[2],revision,values],ensure_ascii=False,sort_keys=True,separators=(",",":"))
     with _LOCK:
         scope=_SCOPES.get(key)

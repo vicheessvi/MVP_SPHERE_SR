@@ -79,7 +79,10 @@
     return f;
   }
   function resolvePeriod(filters={}){
-    const f=filtersFor(filters),asOf=timeSource.normalizedAt(f.asOf||new Date().toISOString());if(!asOf)return invalid();
+    return periodBounds(filtersFor(filters));
+  }
+  function periodBounds(f){
+    const asOf=timeSource.normalizedAt(f.asOf||new Date().toISOString());if(!asOf)return invalid();
     let from=null,toExclusive=null;
     if(f.period==="custom"){
       const date=value=>{if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return invalid();const number=Date.parse(value+"T00:00:00Z");if(!Number.isFinite(number)||new Date(number).toISOString().slice(0,10)!==value)return invalid();return number;};
@@ -89,9 +92,9 @@
     }
     return {id:f.period,from,toExclusive,asOf,timeZone:"UTC"};
   }
-  function metadata(data,f){
+  function metadata(data,f,controllerOnly=f.analysisKind!=="firmware"){
     const locations=new Map((data.locations||[]).map(row=>[row.id,row]));
-    return (data.devices||data.inventoryDevices||[]).filter(device=>device.inCurrentSr!==false&&(f.analysisKind==="firmware"||controllerRole(device))).map(device=>{
+    return (data.devices||data.inventoryDevices||[]).filter(device=>device.inCurrentSr!==false&&(!controllerOnly||controllerRole(device))).map(device=>{
       const location=locations.get(device.locationId)||{},role=controllerRole(device),category=role==="main"?"controller":role==="child"?"child_controller":norm(device.category)||"other";
       return {id:device.id,name:device.nameRaw||device.modelRaw||"Без имени",role,category,manufacturerKey:norm(device.manufacturerNormalized||device.manufacturerRaw),manufacturer:device.manufacturerRaw||device.manufacturerNormalized||"",model:device.modelRaw||device.model||"",domain:device.domain||"",locationId:device.locationId||"",locationName:location.name||"",address:location.address||"",ip:device.ipNormalized||device.ipRaw||"",mac:device.macNormalized||device.macRaw||"",vip:!!(device.deviceVip||location.vip),serial:device.serialNumber||"",inventory:device.inventoryNumber||""};
     }).filter(row=>matchesMetadata(row,f));
@@ -165,6 +168,6 @@
     for(const row of raw){if(f.firmwareVersion&&row.firmwareVersion!==f.firmwareVersion||!rowMatches(row,f,top))continue;const value=column==="mac"?compactMac(row.mac):row[column],label=column==="change"?CHANGES[value]:column==="locationId"?row.locationName:column==="mac"?row.mac:value,query=norm(f.columnSearch);if(!value||!norm(label+" "+value).includes(query)&&!(column==="mac"&&/^[a-f0-9:.\-\s]+$/.test(query)&&compactMac(query)&&value.includes(compactMac(query))))continue;const old=values.get(value);values.set(value,{value,label:old&&old.label<label?old.label:label,count:(old?.count||0)+1});}
     const list=[...values.values()].sort((a,b)=>a.label<b.label?-1:a.label>b.label?1:0);return {options:list.slice(page*size,(page+1)*size),hasNext:list.length>(page+1)*size};
   }
-  const api={POLICY,ROLES,CHANGES,COLUMNS,FIRMWARE_COLUMNS,columnsFor,REASONS,norm,controllerRole,versionValue,projectVersionValue,configLookup,projectObservation,firmwareName,assessRecord,observationTime:timeSource.snapshotTime,filtersFor,resolvePeriod,matchesMetadata,frames,buildView,buildFacets,columnOptions};
+  const api={POLICY,ROLES,CHANGES,COLUMNS,FIRMWARE_COLUMNS,columnsFor,REASONS,norm,controllerRole,versionValue,projectVersionValue,configLookup,projectObservation,firmwareName,assessRecord,observationTime:timeSource.snapshotTime,filtersFor,resolvePeriod,periodBounds,metadata,matchesMetadata,frames,buildView,buildFacets,columnOptions};
   root.MVP_PROJECT_VERSION_AUDIT=api;if(typeof module==="object"&&module.exports)module.exports=api;
 })(globalThis);

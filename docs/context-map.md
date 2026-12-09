@@ -1,5 +1,24 @@
 # Карта контекста
 
+## Feature 073 — интерактивные ошибки при подключении
+
+- `specs/073-connection-error-analytics/`, ADR-0078: confirmed auth/network only,
+  row=device+type retained; cases/row groups/unique devices explicitly separate.
+- `connection-error-policy.js`, `connection-errors-audit.js`, `connection_errors.py`:
+  own readonly engine, current accepted SR binding, effective period before grouping,
+  deterministic last provenance, unknown dates explicit, error-only partial index.
+- Nine bounded column options + count range, common table/rings/XLSX filters;
+  exclusive cohorts refer to selected area. No processing errors/current-health claim.
+- `connection-errors-view.js` and shared pure widgets in project-version-view:
+  own lifecycle, 3 rings, left wrench/default-hidden loc/address/MAC, literal full
+  XLSX/Worker/progress/cancel, pending disabled selects preserve selected draft.
+- `project_exports.py`/`read_model.py`: forced connection namespace, same prepared
+  owning-thread/revision/final verify gates. `app.js`/`db-views.js`: native/manual
+  dispatch/all event gates and independent module state; three fixed static assets.
+- Checks: `test_connection_errors.py`, `test-connection-errors.js`,
+  `check-connection-errors-ui.py/.js`; synthetic native/file/9headers/rings/XLSX,
+  cancellation/isolation/fingerprints, 26k devices +1m unrelated events. No devices.
+
 ## Feature 072 — интерактивный анализ версий прошивок
 
 - `project-read-error-fix.md`: normalizedData object guard before json_each;
