@@ -4,6 +4,7 @@
   {
     "schemaVersion": 1,
     "ruleVersion": "controller-project-config-latest-v3",
+    "firmwareRuleVersion": "firmware-version-analytics-v1",
     "classFields": ["equipmentTypeRaw", "equipmentTypeNormalized"],
     "typeFields": ["modelTypeRaw", "modelTypeNormalized"],
     "classHeaders": ["Класс оборудования", "Тип оборудования"],

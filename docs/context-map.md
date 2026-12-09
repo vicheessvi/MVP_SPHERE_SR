@@ -1,5 +1,22 @@
 # Карта контекста
 
+## Feature 072 — интерактивный анализ версий прошивок
+
+- `specs/072-firmware-version-analytics/`, ADR-0077: all current SR types, one row/
+  device, previous/current firmware, visible latest status and retained known value.
+- `project-version-audit.js`/`project_versions.py`: shared explicit kind; typed
+  Firmware.Version-only source, generic currentVersion/latestVersion, project-only
+  aliases. No project .0 stripping for firmware; no Project Info dependency.
+- `project-version-view.js`/`db-views.js`: independent mode controllers, four firmware
+  header filters, normalized category/maker facets, CSP-safe colored live rings,
+  left wrench toggles default hidden, own full firmware XLSX captions/mapper.
+- `read_model.py` binds kind by names; `project_exports.py` separates prepared
+  contexts by kind. Same owning-thread/revision/final verify/source safeguards.
+- `app.js`: native/manual dispatch and lifecycle gates, no new static includes.
+- Checks: `test_firmware_versions.py`, `test-firmware-versions.js`, shared project
+  regressions, `check-firmware-versions-ui.py/.js` native/file/browser/XLSX/isolation;
+  `--scale --events 1000000`: 26k devices and bounded responses, no event dependence.
+
 ## Feature 071 — последние пригодные версии и глобальные типы контроллеров
 
 - Follow-up ADR-0076 / `controller-config-followup.md`: primary Version + fixed

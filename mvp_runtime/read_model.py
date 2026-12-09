@@ -849,21 +849,23 @@ class ReadModel:
 
     def view(self, workspace: str, revision: str, name: str, filters: dict, page: int = 0, size: int = 50) -> dict:
         if not isinstance(filters,dict):raise WorkspaceError("db_query_invalid")
+        version_routes={prefix+suffix for prefix in ("project-","firmware-") for suffix in ("analytics","facets","column-options","export","export-close","export-verify")}
+        if name in version_routes:filters={**filters,"analysisKind":"firmware" if name.startswith("firmware-") else "project"}
         if type(page) is not int or not 0 <= page < 2**53//100 or type(size) is not int or not 1 <= size <= 100:
             raise WorkspaceError("db_query_invalid")
         started = time.monotonic()
         with closing(self.connect(workspace)) as c:
             c.execute("BEGIN")
-            if name=="project-export-close":
+            if name in ("project-export-close","firmware-export-close"):
                 from . import project_exports
                 return project_exports.close(self,workspace,filters)
             if self.revision(c) != revision:
                 raise WorkspaceError("workspace_revision_conflict")
-            if name=="project-export-verify":return {"verified":True,"revision":revision}
-            if name=="project-export":
+            if name in ("project-export-verify","firmware-export-verify"):return {"verified":True,"revision":revision}
+            if name in ("project-export","firmware-export"):
                 from . import project_exports
                 return project_exports.query(self,workspace,revision,filters,page,size)
-            clock=int(time.time()//60) if name=="offhours" or filters.get("period") in ("today","7d","30d") or name=="project-analytics" and filters.get("period") in ("90d","180d","365d") else 0
+            clock=int(time.time()//60) if name=="offhours" or filters.get("period") in ("today","7d","30d") or name in ("project-analytics","firmware-analytics","project-column-options","firmware-column-options") and filters.get("period") in ("90d","180d","365d") else 0
             cache_key = encode([str(self.store.database_path().resolve()),workspace,revision,name,filters,page,size,clock])
             with self._cache_lock:
                 cached = self._cache.get(cache_key)
@@ -995,8 +997,8 @@ class ReadModel:
         return {**result,**self.rows(c,row_query,detail_args,page,size)}
 
     def _view(self, c, name, filters, page, size):
-        if name in ("project-analytics","project-facets","project-column-options"):
-            return project_versions.view(self,c,name,filters,page,size)
+        if name in ("project-analytics","project-facets","project-column-options","firmware-analytics","firmware-facets","firmware-column-options"):
+            return project_versions.view(self,c,name.replace("firmware-","project-",1),filters,page,size)
         if name in ("hostname","hostname-overview"):
             scoped={**filters,"current":"yes"};scoped.pop("accounted",None)
             sql,args=self.cte(c,scoped)

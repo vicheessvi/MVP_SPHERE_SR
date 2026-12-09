@@ -2,6 +2,31 @@
 
 Этот журнал фиксирует только значимые изменения проекта.
 
+## 2026-12-09 — интерактивный анализ версий прошивок
+
+Feature072 / ADR-0077, Full SpecKit: администратор подтвердил one-row/current-SR
+device и device-based rings. Новый firmware-* readonly контур использует общий
+explicit-kind движок, но отдельные UI instances/filters/visibility/export identity.
+Firmware.Version независима от проекта, typed scalar/result читаются из safe
+payload; .0 в четырёхкомпонентной прошивке сохраняется, build marker не даёт false
+change. Latest failure/status/date/file/value видимы, нет свежей версии — last-known
+и unknown comparison. Stable identity/late/duplicate/partial/unknown не смешиваются.
+
+Справа у четырёх заголовков filters change/previous/current/IP. Ключик слева от
+«Анализ версий прошивок» — три default-off toggles loc/address/MAC, local DOM only.
+Кольца changes/categories/versions и all-row literal XLSX имеют одну область.
+XLSX всегда полный, свои firmware captions/mapper, prepared source/revision/final
+verify/cancel. Same exportId разных kinds изолированы. Project aliases на native
+export отдельно проверены; проектный API/экспорт/фильтры совместимы.
+
+Браузерный UI native/file://, 240 синтетических устройств всех типов, четырёх
+header filters, rings/table/XLSX agreement, hidden columns/no extra query, cancellation,
+module isolation и source fingerprint unchanged; no vendor network. 267/267 JS,
+335/335 Python. Scale26k devices +1m unrelated events: full scope ~2.3s, category
+~0.2s, options100 ~0.3s, export26k ~4.6s. Только временные синтетические данные.
+Нет новых vendor API/сборов/команд, Source/JSON/logs не переписаны. Обновление
+требует полного проекта и перезапуска Python после сохранений/активных задач.
+
 ## 2026-12-09 — компактные столбцы анализа проектов
 
 Только «Анализ версий проектов»: гаечный ключ слева от названия таблицы открывает

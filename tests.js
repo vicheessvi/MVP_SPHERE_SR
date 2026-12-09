@@ -27,6 +27,9 @@
   const timelineExpected = global.MvpSphereSRTimelineExpectations;
   const baselineExpected = global.MvpSphereSRBaselineExpectations;
   const tests = [];
+  if(typeof require==="function")test("Прошивки: все типы, одна строка, четыре фильтра, круги и полный XLSX",async()=>{
+    await require("./scripts/test-firmware-versions").run();
+  });
   if(typeof require==="function")test("Проекты контроллеров: последние пригодные пары, фильтры и XLSX",async()=>{
     await require("./scripts/test-project-versions").run();
   });

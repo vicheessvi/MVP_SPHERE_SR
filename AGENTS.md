@@ -4,7 +4,7 @@
 
 Проект подготовлен к дальнейшему редактированию через ИИ-агента и GitHub SpecKit.
 
-- Видение: `docs/project-vision.md`. Текущая feature: `specs/071-project-version-controller-types/`; DB-first архитектура feature 061 сохраняется.
+- Видение: `docs/project-vision.md`. Текущая feature: `specs/072-firmware-version-analytics/`; DB-first архитектура feature 061 сохраняется.
 - Интерфейс: Windows, HTML5, CSS3, Vanilla JavaScript, browser File/System Access API, vendored SheetJS CE 0.20.3.
 - Production runtime автоматического опроса: установленный Python 3.11+ и только стандартная библиотека; `START_MVP_SPHERE_SR.py` открывает авторизованную loopback-сессию.
 - Node.js используется только при разработке для JavaScript regression/reference checks и не требуется пользователю.
@@ -16,6 +16,28 @@
 - Feature 061: миллион событий — контрольный масштаб, не лимит.
 
 ## Правила работы агента
+
+- Feature 072 / ADR-0077: firmware-versions screen uses shared mode-aware readonly
+  version engine with independent firmware/project controller instances. Firmware
+  includes ALL current SR device types (including other), one row/device; only
+  Firmware.Version is assessed, no Project Info/controllerConfig dependency.
+  currentVersion/latestVersion generic; projectVersion/latestProjectVersion remain
+  project-only compatibility aliases, never filled with firmware values. Firmware
+  uses firmware_name, not project trailing .0 normalization: 1.2.3.0 remains intact.
+  Parenthetical build details and associated * marker do not create false changes.
+  Latest failed/no value retains known value/date but comparison unknown; latest
+  failed/value-present compares to preceding complete read with visible failure.
+  Firmware signature ignores unrelated project values. All unknowns stay explicit.
+  Four header filters change/currentVersion/previousVersion/ip are bounded and
+  right-aligned; wrench left of exact table title toggles loc/address/MAC default
+  hidden. Visibility is local session-only, no queries/storage and full XLSX always.
+  Rings/table/all-row XLSX share filters; metadata manufacturer keys use normalized
+  SR maker with raw label. No event scans/source rewrite/vendor calls/new adapters.
+  Server binds kind from query names; export key/signature includes kind, same ID
+  across modules cannot close/reuse the other scope. Existing revision/source/
+  own-thread prepared export/literal Worker/cancel/admin/CSRF gates unchanged.
+  Legacy generic version APIs remain for compatibility, not the new screen. file://
+  uses same bounded shared UI/reference by current session. No new static assets.
 
 - Feature 071 / ADR-0075 по уточнению администратора заменяет semantics070:
   Follow-up 2026-12-09 / ADR-0076 уточняет: Project Info.Version primary, при

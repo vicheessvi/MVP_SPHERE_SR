@@ -176,6 +176,7 @@ class ProjectViewTests(unittest.TestCase):
         with patch.object(project,"prepare_scope",wraps=project.prepare_scope) as prepare:
             first=self.model.view(self.workspace,revision,"project-export",filters,0,1);second=self.model.view(self.workspace,revision,"project-export",filters,1,1)
             self.assertEqual(prepare.call_count,1);self.assertNotEqual(first["rows"][0]["id"],second["rows"][0]["id"])
+            self.assertEqual(first["rows"][0]["projectVersion"],"2.0");self.assertEqual(first["rows"][0]["latestProjectVersion"],"2.0")
             with self.assertRaises(WorkspaceError):self.model.view(self.workspace,revision,"project-export",{**filters,"model":"different"},0,1)
         self.model.view(self.workspace,revision,"project-export-close",filters)
         with closing(self.model.connect(self.workspace)) as c:after=[tuple(r) for r in c.execute("SELECT label,key,checksum FROM rm_records ORDER BY label,key")]

@@ -78,12 +78,14 @@ class _Scope:
 def _key(model,workspace,filters):
     identifier=filters.get("exportId") if isinstance(filters,dict) else None
     if not isinstance(identifier,str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,120}",identifier):raise WorkspaceError("db_filter_invalid")
-    return (id(model.store),workspace,identifier)
+    kind=filters.get("analysisKind") or "project"
+    if kind not in ("project","firmware"):raise WorkspaceError("db_filter_invalid")
+    return (id(model.store),workspace,kind,identifier)
 
 
 def query(model,workspace,revision,filters,page,size):
     key=_key(model,workspace,filters);values={k:v for k,v in filters.items() if k!="exportId"};project_versions.filters_for(values)
-    signature=json.dumps([revision,values],ensure_ascii=False,sort_keys=True,separators=(",",":"))
+    signature=json.dumps([key[2],revision,values],ensure_ascii=False,sort_keys=True,separators=(",",":"))
     with _LOCK:
         scope=_SCOPES.get(key)
         if scope is not None and scope.stopped.is_set():scope=None;_SCOPES.pop(key,None)

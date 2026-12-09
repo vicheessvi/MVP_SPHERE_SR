@@ -47,7 +47,8 @@ def fingerprint(model,workspace):
         return value.hexdigest()
 
 
-def main():
+def main(analysis_kind="project",device_factory=None,polls_factory=None):
+    make_device=device_factory or device;make_polls=polls_factory or polls
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--scale",action="store_true");parser.add_argument("--events",type=int,default=0);args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="sphere-project-analytics-") as folder:
         temp=Path(folder);(temp/"workspace").mkdir();(temp/"project").mkdir();server=None
@@ -57,9 +58,9 @@ def main():
         count=26000 if args.scale else 240
         with closing(model.connect(workspace)) as c,c:
             for first in range(0,count,500):
-                rows=[device(i) for i in range(first,min(first+500,count))];model.put(c,"inventoryDevices",rows)
-                model.put(c,"pollingResults",[p for i,row in enumerate(rows,first) for p in polls(row,i)])
-            model.put(c,"inventoryDevices",[{"id":"excluded-panel","nameRaw":"Excluded","category":"panel","equipmentTypeRaw":"device","modelTypeRaw":"Панель управления","manufacturerRaw":"Excluded maker","modelRaw":"Excluded model","inCurrentSr":True}])
+                rows=[make_device(i) for i in range(first,min(first+500,count))];model.put(c,"inventoryDevices",rows)
+                model.put(c,"pollingResults",[p for i,row in enumerate(rows,first) for p in make_polls(row,i)])
+            if analysis_kind=="project":model.put(c,"inventoryDevices",[{"id":"excluded-panel","nameRaw":"Excluded","category":"panel","equipmentTypeRaw":"device","modelTypeRaw":"Панель управления","manufacturerRaw":"Excluded maker","modelRaw":"Excluded model","inCurrentSr":True}])
             model.put(c,"locations",[{"id":f"loc-{i}","name":f"Current room {i}","address":f"Current address {i}"} for i in range(4)])
             model.put(c,"srImports",[{"id":"synthetic-sr","rawSha256":"a"*64}])
         if args.scale:
@@ -67,23 +68,24 @@ def main():
                 with closing(model.connect(workspace)) as c,c:model.put(c,"events:te",[{"id":f"unrelated-{i}","deviceId":f"unrelated-{i%100}","kind":"unknown_start","deviceLocalTime":"2026-12-01 10:00:00"} for i in range(first,min(first+1000,args.events))])
                 if (first+1000)%100000==0:print(json.dumps({"unrelatedEvents":first+1000}),flush=True)
             before=fingerprint(model,workspace);revision=model.bootstrap(workspace)["revision"]
-            for filters in ({},{"projectVersion":"1.1"},{"model":"model a","previousVersion":"1.0"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05","controllerRole":"child"}):
-                started=time.monotonic();result=model.view(workspace,revision,"project-analytics",filters,0,50);size=len(json.dumps(result).encode())
+            cases=({},{"currentVersion":"2.0"},{"category":"vcs"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05","change":"changed"}) if analysis_kind=="firmware" else ({},{"projectVersion":"1.1"},{"model":"model a","previousVersion":"1.0"},{"period":"custom","dateFrom":"2026-12-03","dateTo":"2026-12-05","controllerRole":"child"})
+            for filters in cases:
+                started=time.monotonic();result=model.view(workspace,revision,analysis_kind+"-analytics",filters,0,50);size=len(json.dumps(result).encode())
                 assert len(result["rows"])<=50 and size<150000
                 print(json.dumps({"filters":filters,"seconds":round(time.monotonic()-started,3),"responseBytes":size,"denominator":result["denominator"],"total":result["total"]}),flush=True)
-            started=time.monotonic();options=model.view(workspace,revision,"project-column-options",{"column":"ip","columnSearch":"198.18."},0,100)
+            started=time.monotonic();options=model.view(workspace,revision,analysis_kind+"-column-options",{"column":"ip","columnSearch":"198.18."},0,100)
             assert len(options["options"])==100 and options["hasNext"]
             print(json.dumps({"columnOptions":100,"seconds":round(time.monotonic()-started,3),"bounded":True}),flush=True)
             export_filters={"exportId":"synthetic-scale-export","asOf":"2026-12-08T10:00:00Z"};started=time.monotonic();exported=0;later=0.0
             try:
                 for page in range((count+99)//100):
-                    tick=time.monotonic();result=model.view(workspace,revision,"project-export",export_filters,page,100)
+                    tick=time.monotonic();result=model.view(workspace,revision,analysis_kind+"-export",export_filters,page,100)
                     if page:later+=time.monotonic()-tick
                     exported+=len(result["rows"])
                     if not result["hasNext"]:break
                 assert exported==count
                 print(json.dumps({"exportRows":exported,"exportSeconds":round(time.monotonic()-started,3),"laterPagesSeconds":round(later,3),"preparedOnce":True}),flush=True)
-            finally:model.view(workspace,revision,"project-export-close",export_filters)
+            finally:model.view(workspace,revision,analysis_kind+"-export-close",export_filters)
             assert fingerprint(model,workspace)==before
             print(json.dumps({"ok":True,"controllers":count,"unrelatedEvents":args.events,"sourceRecordsUnchanged":True}));return
         before=fingerprint(model,workspace);revision=model.bootstrap(workspace)["revision"];thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -100,7 +102,7 @@ def main():
             cookies=SimpleCookie();cookies.load(headers["Set-Cookie"]);cookie=cookies["mvp_sphere_session"].value
             status,_,body=request("GET","/api/session");assert status==200;csrf=json.loads(body)["csrfToken"]
             status,_,_=request("POST","/api/admin/setup",{"username":"synthetic-admin","password":secrets.token_urlsafe(24)});assert status==200
-            result=subprocess.run(["node",str(ROOT/"scripts/check-project-versions-ui.js")],input=json.dumps({"url":origin,"cookie":cookie,"file":(ROOT/"index.html").as_uri()}),cwd=ROOT,text=True,encoding="utf-8",capture_output=True,timeout=120)
+            result=subprocess.run(["node",str(ROOT/("scripts/check-firmware-versions-ui.js" if analysis_kind=="firmware" else "scripts/check-project-versions-ui.js"))],input=json.dumps({"url":origin,"cookie":cookie,"file":(ROOT/"index.html").as_uri()}),cwd=ROOT,text=True,encoding="utf-8",capture_output=True,timeout=180)
             if result.returncode:print(result.stderr,file=sys.stderr);raise SystemExit(result.returncode)
             assert fingerprint(model,workspace)==before and model.bootstrap(workspace)["revision"]==revision
             print(result.stdout.strip());print(json.dumps({"syntheticDatabaseUnchanged":True,"controllers":count}))
