@@ -18,6 +18,11 @@
 ## Правила работы агента
 
 - Feature 072 / ADR-0077: firmware-versions screen uses shared mode-aware readonly
+  Hotfix: _compact_sql must pass only an object normalizedData document to
+  json_each; legacy text/empty/scalar projections are unavailable, not a fatal
+  scope error. Original payload/checksum remains; latest error visible, prior
+  known retained and comparison unknown. Never mask corrupt DB JSON/SQL failures.
+  Query UI displays only allowlisted safe code/HTTP, never raw exception text.
   version engine with independent firmware/project controller instances. Firmware
   includes ALL current SR device types (including other), one row/device; only
   Firmware.Version is assessed, no Project Info/controllerConfig dependency.

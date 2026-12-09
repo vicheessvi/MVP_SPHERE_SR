@@ -42,8 +42,20 @@ async function run(){
   assert(requests.filter(query=>query.size===100).every(query=>!query.filters.accounted));controller.deactivate();
   await exportChecks(view,XLSX,devices[0],data.pollingResults[0]);
   await intentChecks(view,data);
+  await queryErrorChecks(view,data);
   workerChecks(XLSX);
   console.log("PASS: controller roles and project/firmware scalar/result sources");
+}
+async function queryErrorChecks(view,data){
+  let ctrl,markup="",fail=true;const render=()=>{markup=ctrl.render({route:"project-versions",renderer:"project-versions",title:"Projects"});};
+  ctrl=view.createController({render,request:async(_action,query)=>{
+    if(query.name==="project-facets")return audit.buildFacets(data,query.filters);
+    if(fail)throw Object.assign(new Error("SYNTHETIC_PRIVATE_ERROR_DO_NOT_SHOW"),{safeCode:"db_query_failed",status:500});
+    return audit.buildView(data,query);
+  }});
+  ctrl.setRevision({revision:"query-error:1"});render();await new Promise(r=>setTimeout(r,25));
+  assert(markup.includes("Код: db_query_failed"));assert(markup.includes("HTTP 500"));assert(!markup.includes("SYNTHETIC_PRIVATE_ERROR_DO_NOT_SHOW"));assert(markup.includes('name="domain"'));
+  fail=false;ctrl.handleClick({closest:()=>({dataset:{pvRetry:""}})});await new Promise(r=>setTimeout(r,25));assert(markup.includes('data-pv-total="2"'));assert(!markup.includes("Расчёт не подтверждён"));ctrl.deactivate();
 }
 async function intentChecks(view,data){
   let ctrl,resolveMain;const render=()=>ctrl.render({route:"project-versions",renderer:"project-versions",title:"Projects"});

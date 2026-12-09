@@ -103,7 +103,13 @@
       const version=revision,token=epoch,filters={...state.filters},page=state.page;
       Promise.resolve().then(()=>{audit.filtersFor(filters);audit.resolvePeriod(filters);return request("view",{name:kind+"-analytics",revision:version,filters,page,size:50},{signal:entry.controller?.signal});})
         .then(data=>{if(main!==entry||token!==epoch||revision!==version)return;entry.data=data;})
-        .catch(error=>{if(error?.name==="AbortError")return;entry.error=error?.safeCode==="workspace_revision_conflict"?"База обновилась. Получите актуальную ревизию и повторите расчёт.":error?.safeCode==="db_filter_invalid"?"Проверьте период и значения фильтров.":"Расчёт не завершён. Можно повторить запрос или уточнить условия; сохранённые данные не изменены.";})
+        .catch(error=>{
+          if(error?.name==="AbortError")return;
+          const codes=["db_query_failed","db_query_timeout","db_filter_invalid","db_query_invalid","workspace_revision_conflict","workspace_not_selected","workspace_unavailable","workspace_corrupt","admin_login_required","session_required"];
+          entry.errorCode=codes.includes(error?.safeCode)?error.safeCode:"version_query_failed";
+          entry.errorStatus=Number.isInteger(error?.status)&&error.status>=400&&error.status<=599?error.status:null;
+          entry.error=entry.errorCode==="workspace_revision_conflict"?"База обновилась. Получите актуальную ревизию и повторите расчёт.":entry.errorCode==="db_filter_invalid"?"Проверьте период и значения фильтров.":entry.errorCode==="db_query_timeout"?"Расчёт превысил срок ожидания. Сохранённые данные не изменены; можно повторить запрос.":entry.errorCode==="db_query_invalid"?"Runtime не распознал запрос. Обновите проект целиком и перезапустите Python runtime.":[401,403].includes(entry.errorStatus)?"Сеанс доступа завершён. Войдите в локальный runtime заново.":"Расчёт не завершён. Можно повторить запрос; сохранённые данные не изменены.";
+        })
         .finally(()=>{entry.loading=false;if(main!==entry||token!==epoch||version!==revision)return;publish();});
       return entry;
     }
@@ -145,7 +151,7 @@
     }
     function panel(entry){
       const data=entry.data,f=state.filters,exporting=state.exporting;
-      if(!data)return `<section data-db-panel class="pv-panel"><section class="db-section" role="status">${entry.error?`<h2>Расчёт не подтверждён</h2><p>${escape(entry.error)}</p><button class="button secondary" type="button" data-pv-retry>Повторить</button>`:'<div class="pv-loading"></div><h2>Подготовка версий проектов…</h2><p>Читаем сводку и страницу из рабочей базы. Навигация остаётся доступной.</p>'}</section></section>`;
+      if(!data)return `<section data-db-panel class="pv-panel"><section class="db-section" role="status">${entry.error?`<h2>Расчёт не подтверждён</h2><p>${escape(entry.error)}</p><p class="db-query-footnote">Код: ${escape(entry.errorCode||"version_query_failed")}${entry.errorStatus?" · HTTP "+entry.errorStatus:""}</p><button class="button secondary" type="button" data-pv-retry>Повторить</button>`:'<div class="pv-loading"></div><h2>Подготовка версий проектов…</h2><p>Читаем сводку и страницу из рабочей базы. Навигация остаётся доступной.</p>'}</section></section>`;
       const versionGroups=data.summary.versionGroups.map(group=>({...group,color:group.selection==="unknown"?"#aeb9c4":group.selection==="other"?"#c4ccd3":undefined})),changes=Object.entries(audit.CHANGES).map(([value,label])=>({value,label,devices:data.summary.changes[value],color:{changed:"#d68a51",unchanged:"#2c997b",unknown:"#aeb9c4"}[value]}));
       const period=data.period.from?`${date(data.period.from)} — ${date(data.period.toExclusive)} (конец не включён)`:"Вся доступная история";
       return `<section data-db-panel class="pv-panel" data-pv-denominator="${data.denominator}"><section class="db-section pv-scope"><div><p class="eyebrow">${firmware?"Текущая SR · все типы оборудования":"Текущая SR · подтверждённые роли контроллеров"}</p><h2>${firmware?"Устройства":"Контроллеры"} в основных фильтрах: ${number(data.denominator)}</h2><p>${escape(period)}. Диаграммы и таблица: последний опрос и предшествующий полный результат каждого устройства.</p><p>${firmware?"Показана версия прошивки из JSON, не версия проекта.":"Проект и прошивка — разные параметры."} Статус последнего опроса не скрывается. Если версия в нём не получена, сохранена последняя известная с её датой, но изменение не утверждается.</p></div><div class="pv-scope-stat"><b>${number(data.total)}</b><span>Устройств по фильтрам</span><small>В SR до фильтра прошивки: ${number(data.baseControllers)}</small></div></section>

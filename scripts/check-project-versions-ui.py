@@ -60,7 +60,9 @@ def main(analysis_kind="project",device_factory=None,polls_factory=None):
             for first in range(0,count,500):
                 rows=[make_device(i) for i in range(first,min(first+500,count))];model.put(c,"inventoryDevices",rows)
                 model.put(c,"pollingResults",[p for i,row in enumerate(rows,first) for p in make_polls(row,i)])
-            if analysis_kind=="project":model.put(c,"inventoryDevices",[{"id":"excluded-panel","nameRaw":"Excluded","category":"panel","equipmentTypeRaw":"device","modelTypeRaw":"Панель управления","manufacturerRaw":"Excluded maker","modelRaw":"Excluded model","inCurrentSr":True}])
+            if analysis_kind=="project":
+                model.put(c,"inventoryDevices",[{"id":"excluded-panel","nameRaw":"Excluded","category":"panel","equipmentTypeRaw":"device","modelTypeRaw":"Панель управления","manufacturerRaw":"Excluded maker","modelRaw":"Excluded model","inCurrentSr":True}])
+                model.put(c,"pollingResults",[{"id":"synthetic-legacy-error","deviceId":"synthetic-000002","parseStatus":"parsed","matchStatus":"matched","pollStatus":"processing_error","capturedAt":"2026-12-06T10:00:00Z","observationAt":"2026-12-06T10:00:00Z","observationAtSource":"payload_captured_at","filename":"synthetic-legacy.json","normalizedData":"synthetic legacy read error"}])
             model.put(c,"locations",[{"id":f"loc-{i}","name":f"Current room {i}","address":f"Current address {i}"} for i in range(4)])
             model.put(c,"srImports",[{"id":"synthetic-sr","rawSha256":"a"*64}])
         if args.scale:

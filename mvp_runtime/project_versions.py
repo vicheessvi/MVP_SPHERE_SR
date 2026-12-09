@@ -260,7 +260,11 @@ def _compact_sql(alias,kind="project"):
     for path in paths:
         node=tree
         for key in path:node=node.setdefault(key,{})
-    root=_narrow_sql("json_extract("+alias+".payload,'$.normalizedData')",tree,[0])
+    # json_extract returns unquoted SQL text for legacy string projections.
+    # Passing it to json_each would raise malformed JSON and fail the whole scope.
+    # Non-object projections are unavailable data, never a successful version.
+    document=f"CASE WHEN json_type({alias}.payload,'$.normalizedData')='object' THEN json_extract({alias}.payload,'$.normalizedData') ELSE '{{}}' END"
+    root=_narrow_sql(document,tree,[0])
     diagnostics=f"json_object('ok',CASE json_type({alias}.payload,'$.normalizedData.ok') WHEN 'true' THEN json('true') WHEN 'false' THEN json('false') ELSE NULL END,'pollingDiagnostics',json_object('jsonStatus',json_extract({alias}.payload,'$.normalizedData.pollingDiagnostics.jsonStatus')))"
     return f"json_object('parseStatus',CASE WHEN {alias}.status='success' THEN 'parsed' ELSE json_extract({alias}.payload,'$.parseStatus') END,'matchStatus',CASE WHEN {alias}.status='success' THEN 'matched' ELSE json_extract({alias}.payload,'$.matchStatus') END,'pollStatus',{alias}.status,'normalizedData',json(json_patch({root},{diagnostics})))"
 

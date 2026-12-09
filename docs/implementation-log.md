@@ -2,6 +2,21 @@
 
 Этот журнал фиксирует только значимые изменения проекта.
 
+## 2026-12-09 — hotfix «Расчёт не подтверждён» анализа проектов
+
+Воспроизведён db_query_failed/malformed JSON на корректной сохранённой записи,
+где normalizedData — legacy строка ошибки, не объект. SQL json_extract возвращал
+некавыченный текст для json_each, одна строка останавливала всю выборку.
+Добавлен object-only document guard: невалидная проекция неизвестна, original
+payload/checksum остаётся; latest failure/last-known/unknown comparison не скрыты.
+Коррупция payload/другие SQL ошибки не подавляются. В UI добавлены allowlisted
+safe error code/HTTP и guidance/Retry без raw текста. Реальная пользовательская
+БД здесь недоступна; причина воспроизведена на синтетических legacy-данных.
+Проверено: 267/267 JS, 336/336 Python; native browser + file:// + полный XLSX,
+240 устройств с добавленной legacy error projection, fingerprints неизменны.
+Для загрузки исправленного SQL нужен перезапуск Python, не только F5; БД не удалять,
+JSON/SR/логи не переимпортировать.
+
 ## 2026-12-09 — интерактивный анализ версий прошивок
 
 Feature072 / ADR-0077, Full SpecKit: администратор подтвердил one-row/current-SR

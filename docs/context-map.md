@@ -2,6 +2,10 @@
 
 ## Feature 072 — интерактивный анализ версий прошивок
 
+- `project-read-error-fix.md`: normalizedData object guard before json_each;
+  legacy error strings no longer raise malformed JSON for the entire scope.
+  Source unchanged, latest failure retained; safe UI codes/HTTP and Retry tests.
+
 - `specs/072-firmware-version-analytics/`, ADR-0077: all current SR types, one row/
   device, previous/current firmware, visible latest status and retained known value.
 - `project-version-audit.js`/`project_versions.py`: shared explicit kind; typed

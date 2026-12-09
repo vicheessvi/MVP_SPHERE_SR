@@ -93,6 +93,20 @@ class ProjectViewTests(unittest.TestCase):
         self.assertEqual(result["total"],1);self.assertEqual(single["change"],"unknown");self.assertEqual(single["firmwareVersion"],"4.0")
         self.assertEqual(sum(r["devices"] for r in result["summary"]["versionGroups"]),result["denominator"])
 
+    def test_legacy_nonobject_projection_does_not_abort_all_devices(self):
+        for value in ("legacy read error","",None,[],False,3,{"webBlocks":"legacy text"}):
+            with self.subTest(shape=type(value).__name__):
+                bad={**self.poll("legacy-bad","a",7,None,ok=False),"normalizedData":value}
+                self.publish([bad])
+                with closing(self.model.connect(self.workspace)) as c:before=[tuple(r) for r in c.execute("SELECT key,payload,checksum FROM rm_records ORDER BY label,key")]
+                result=self.view();rows={r["id"]:r for r in result["rows"]}
+                self.assertEqual(result["total"],3);self.assertEqual(rows["a"]["projectVersion"],"1.1");self.assertEqual(rows["a"]["change"],"unknown");self.assertEqual(rows["a"]["latestStatus"],"processing_error");self.assertEqual(rows["b"]["projectVersion"],"2.0")
+                revision=self.model.bootstrap(self.workspace)["revision"]
+                firmware=self.model.view(self.workspace,revision,"firmware-analytics",{})
+                self.assertTrue(firmware["rows"])
+                with closing(self.model.connect(self.workspace)) as c:after=[tuple(r) for r in c.execute("SELECT key,payload,checksum FROM rm_records ORDER BY label,key")]
+                self.assertEqual(before,after)
+
     def test_header_options_literal_search_and_same_scope(self):
         revision=self.model.bootstrap(self.workspace)["revision"]
         for column,value in (("change","changed"),("projectVersion","1.1"),("previousVersion","1.0"),("locationId","room"),("ip","192.0.2.10"),("mac","020000000010")):
