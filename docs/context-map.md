@@ -21,6 +21,13 @@
 
 ## Feature 072 — интерактивный анализ версий прошивок
 
+- `sqlite-projection-compatibility.md`: repeated db_query_failed/HTTP400 follow-up.
+  Real SQLite3.40 reproduced parser stack overflow with the old12,272-char nested
+  projection. Finite approved-path CTE + narrow node decode, no source/policy
+  change; actual old-engine projection/record query/period/version assertions.
+  `scripts/check-project-sqlite-compat.py --sqlite-library <explicit dev DLL>`;
+  no production dependency/minimum Python change. Full regressions/browser/scale.
+
 - `project-read-error-fix.md`: normalizedData object guard before json_each;
   legacy error strings no longer raise malformed JSON for the entire scope.
   Source unchanged, latest failure retained; safe UI codes/HTTP and Retry tests.

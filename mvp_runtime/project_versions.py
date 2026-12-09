@@ -251,21 +251,41 @@ def facets(model,c,raw):
     return metadata_facets(c,f,include_category=f["analysisKind"]=="firmware")
 
 
-def _narrow_sql(document,tree,counter,wrappers=0):
-    index=counter[0];counter[0]+=1;n="pvj"+str(index);typed=hostname_audit._typed_json(n)
-    choices=[];keys=[]
-    for key,child in tree.items():
-        literal=hostname_audit._literal(key.lower());keys.append(literal)
-        if child:
-            narrow=_narrow_sql(n+".value",child,counter,2 if key.lower() in ("controllerconfig","tlp project") else 0)
-            choices.append("WHEN lower("+n+".key)="+literal+" AND "+n+".type='object' THEN json("+narrow+")")
-    if wrappers:
-        keys.extend(["'result'","'meta'"])
-        narrow=_narrow_sql(n+".value",tree,counter,wrappers-1)
-        choices.append("WHEN lower("+n+".key)='result' AND "+n+".type='object' THEN json("+narrow+")")
-        choices.append("WHEN lower("+n+".key)='meta' AND "+n+".type='object' THEN json('{}')")
-    expression="CASE "+" ".join(choices)+" ELSE "+typed+" END" if choices else typed
-    return "coalesce((SELECT json_group_object("+n+".key,"+expression+") FROM json_each("+document+") "+n+" WHERE lower("+n+".key) IN ("+",".join(keys)+")),'{}')"
+def _narrow_rules(tree):
+    """Finite approved-path states, not SQL nested once per source/envelope.
+
+    Intermediate objects are emitted as empty nodes, leaves retain their typed
+    value. Unrelated safe payload branches never leave SQLite for assessment.
+    """
+    states={};rules=[]
+    def visit(branch,wrappers=0):
+        signature=(json.dumps(branch,sort_keys=True),wrappers)
+        if signature in states:return states[signature]
+        state=len(states);states[signature]=state
+        for key,child in branch.items():
+            target=visit(child,2 if key.lower() in ('controllerconfig','tlp project') else 0) if child else -1
+            rules.append((state,key.lower(),target,0))
+        if wrappers:
+            rules.append((state,'result',visit(branch,wrappers-1),0))
+            rules.append((state,'meta',-1,1))
+        return state
+    visit(tree)
+    return ','.join('('+str(state)+','+hostname_audit._literal(key)+','+str(target)+','+str(blank)+')' for state,key,target,blank in rules)
+
+
+def _narrow_sql(document,tree):
+    # SQLite 3.40 has a fixed parser stack: the former 12k nested expression
+    # overflowed even for {}. A shallow recursive CTE walks only finite approved
+    # transitions; it does not recursively search arbitrary JSON or add sources.
+    return """(WITH RECURSIVE pv_rules(state,name,target,blank) AS (VALUES """+_narrow_rules(tree)+"""),
+        pv_nodes(id,parent,name,type,value,state,blank) AS (
+            SELECT '0',NULL,'','object',"""+document+""",0,0 UNION ALL
+            SELECT n.id||'.'||j.id,n.id,j.key,j.type,j.value,p.target,p.blank
+            FROM pv_nodes n JOIN pv_rules p ON p.state=n.state
+            JOIN json_each(CASE WHEN n.type='object' THEN n.value ELSE '{}' END) j ON lower(j.key)=p.name)
+        SELECT json_group_array(json_object('id',n.id,'parent',n.parent,'name',n.name,
+            'value',CASE WHEN n.type='object' AND (n.state>=0 OR n.blank=1) THEN json('{}')
+            ELSE """+hostname_audit._typed_json('n')+""" END)) FROM pv_nodes n WHERE n.parent IS NOT NULL)"""
 
 
 @lru_cache(maxsize=4)
@@ -279,9 +299,9 @@ def _compact_sql(alias,kind="project"):
     # Passing it to json_each would raise malformed JSON and fail the whole scope.
     # Non-object projections are unavailable data, never a successful version.
     document=f"CASE WHEN json_type({alias}.payload,'$.normalizedData')='object' THEN json_extract({alias}.payload,'$.normalizedData') ELSE '{{}}' END"
-    root=_narrow_sql(document,tree,[0])
+    nodes=_narrow_sql(document,tree)
     diagnostics=f"json_object('ok',CASE json_type({alias}.payload,'$.normalizedData.ok') WHEN 'true' THEN json('true') WHEN 'false' THEN json('false') ELSE NULL END,'pollingDiagnostics',json_object('jsonStatus',json_extract({alias}.payload,'$.normalizedData.pollingDiagnostics.jsonStatus')))"
-    return f"json_object('parseStatus',CASE WHEN {alias}.status='success' THEN 'parsed' ELSE json_extract({alias}.payload,'$.parseStatus') END,'matchStatus',CASE WHEN {alias}.status='success' THEN 'matched' ELSE json_extract({alias}.payload,'$.matchStatus') END,'pollStatus',{alias}.status,'normalizedData',json(json_patch({root},{diagnostics})))"
+    return f"json_object('parseStatus',CASE WHEN {alias}.status='success' THEN 'parsed' ELSE json_extract({alias}.payload,'$.parseStatus') END,'matchStatus',CASE WHEN {alias}.status='success' THEN 'matched' ELSE json_extract({alias}.payload,'$.matchStatus') END,'pollStatus',{alias}.status,'normalizedData',json({diagnostics}),'sourceNodes',json({nodes}))"
 
 
 @lru_cache(maxsize=16)
@@ -299,13 +319,27 @@ def _records(c,device,start=None,end=None,descending=False,kind="project"):
 
 
 @lru_cache(maxsize=2048)
-def _assess_evidence(document,kind="project"):return assess_record(json.loads(document),kind)
+def _assess_evidence(document,kind="project"):return _decode_evidence(document,kind)
+
+
+def _decode_evidence(document,kind="project"):
+    evidence=json.loads(document)
+    if 'sourceNodes' in evidence:
+        # Two passes avoid relying on recursive-CTE output order. Original key
+        # spelling/case conflicts and approved envelope shape are preserved.
+        nodes=evidence.pop('sourceNodes');values={'0':{}}
+        for node in nodes:values[node['id']]=node['value']
+        for node in nodes:
+            parent=values.get(node['parent'])
+            if isinstance(parent,dict):parent[node['name']]=values[node['id']]
+        values['0'].update(evidence['normalizedData']);evidence['normalizedData']=values['0']
+    return assess_record(evidence,kind)
 
 
 def _observation(row,kind="project"):
     if row["evidence"] is None:
         assessment={"readState":"known","completeRead":True,"pollStatus":"success","reason":"known","currentVersion":project_version_value(row["project"]),"firmwareVersion":firmware_name(row["fw"]),"signature":json.dumps(["known",project_version_value(row["project"]),firmware_name(row["fw"])],ensure_ascii=False,separators=(",",":")),"sourcePath":" → ".join(POLICY["projectPath"])}
-    else:assessment=_assess_evidence(row["evidence"],kind) if len(row["evidence"])<=16384 else assess_record(json.loads(row["evidence"]),kind)
+    else:assessment=_assess_evidence(row["evidence"],kind) if len(row["evidence"])<=16384 else _decode_evidence(row["evidence"],kind)
     return {**assessment,"snapshotId":row["key"],"at":row["at"],"timeBasis":"payload_observation" if row["strength"] else "file_last_modified" if row["at"] else "unavailable","sourceCount":1}
 
 

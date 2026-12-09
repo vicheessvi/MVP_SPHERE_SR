@@ -39,6 +39,14 @@
   json_each; legacy text/empty/scalar projections are unavailable, not a fatal
   scope error. Original payload/checksum remains; latest error visible, prior
   known retained and comparison unknown. Never mask corrupt DB JSON/SQL failures.
+  Compatibility follow-up: never reintroduce deeply nested correlated JSON
+  subqueries. SQLite3.40 parser stack overflow was reproduced on a synthetic
+  record. Approved paths now use finite-state shallow recursive CTE nodes; only
+  narrow typed leaves/envelope shape leave SQLite, no whole safe-payload restore.
+  Rebuild assessment nodes in two passes; large uncached evidence uses the same
+  decoder. Preserve source casing/conflicts, policy and comparison semantics.
+  Regression must include real old SQLite (explicit dev-only library, never
+  shipped/installed into runtime), conservative expression depth and source parity.
   Query UI displays only allowlisted safe code/HTTP, never raw exception text.
   version engine with independent firmware/project controller instances. Firmware
   includes ALL current SR device types (including other), one row/device; only

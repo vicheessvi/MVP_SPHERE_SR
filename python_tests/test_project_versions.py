@@ -7,6 +7,7 @@ from contextlib import closing
 from hashlib import sha256
 import subprocess
 import shutil
+import sqlite3
 from unittest.mock import patch
 from mvp_runtime import project_exports
 from mvp_runtime import project_versions as project
@@ -17,12 +18,48 @@ CASES=json.loads((Path(__file__).resolve().parents[1]/"tests/fixtures/project-ve
 
 
 class ProjectRuleTests(unittest.TestCase):
+    def test_projection_prepares_under_conservative_sqlite_expression_depth(self):
+        # A short SQL parser stack (older Python/SQLite) must not need the deeply
+        # nested correlated JSON expressions that caused parser stack overflow.
+        with sqlite3.connect(':memory:') as c:
+            c.execute('CREATE TABLE rm_records(payload TEXT,status TEXT)')
+            record={'parseStatus':'parsed','matchStatus':'matched','normalizedData':{'ok':False,'webBlocks':{'Project Info':{'TLP Project':{'controllerConfig':{'meta':{},'result':{'projfilevers':'0.0.304.0'}}}},'Firmware':{'Version':'4.0'}}}}
+            c.execute('INSERT INTO rm_records VALUES(?,?)',(json.dumps(record),'processing_error'))
+            c.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH,60)
+            for kind in ('project','firmware'):
+                document=c.execute('SELECT '+project._compact_sql('r',kind)+' FROM rm_records r').fetchone()[0]
+                observation=project._assess_evidence(document,kind)
+                self.assertEqual(observation['currentVersion'],'0.0.304' if kind=='project' else '4.0')
+
     def test_controller_config_fallback_paths(self):
         for data in ({"controllerConfig":{"projfilevers":"0.0.304.0"}},
                      {"webBlocks":{"controllerConfig":{"result":{"projfilevers":"0.0.304.0"}}}},
                      {"webBlocks":{"Project Info":{"TLP Project":{"controllerConfig":{"meta":{},"result":{"projfilevers":"0.0.304.0"}}}}}}):
             record={"parseStatus":"parsed","matchStatus":"matched","pollStatus":"success","normalizedData":data}
             self.assertEqual(project.assess_record(record)["projectVersion"],"0.0.304")
+
+    def test_shallow_projection_preserves_typed_sources_without_full_payload_copy(self):
+        samples=[
+            {'controllerConfig':{'projfilevers':'0.0.304.0'}},
+            {'webBlocks':{'controllerConfig':{'result':{'projfilevers':{'meta':{},'result':'1.1'}}}}},
+            {'webBlocks':{'Project Info':{'Version':{'meta':{'uri':'/synthetic','long':'x'*20000},'result':'1.2'}},'Firmware':{'Version':'4.0'}}},
+            {'WEBBLOCKS':{'PROJECT INFO':{'TLP Project':{'result':{'result':{'controllerConfig':{'result':{'result':{'projfilevers':'2.0'}}}}}}}}},
+            {'webBlocks':{'Project Info':'unavailable','Firmware':{'Version':False}}},
+            {'webBlocks':{'Project Info':{'Version':{'meta':None,'result':'3.0'}}}},
+            {'webBlocks':{'Project Info':{'Version':None},'Firmware':{'Version':[]}}},
+            {'webBlocks':{'Project Info':{'Version':'first'},'project info':{'Version':'second'}}},
+            'legacy failed read',None,[],False,
+        ]
+        with sqlite3.connect(':memory:') as c:
+            c.execute('CREATE TABLE rm_records(payload TEXT,status TEXT)')
+            for sample in samples:
+                if isinstance(sample,dict):sample={**sample,'unrelated':'SYNTHETIC-IRRELEVANT-MARKER'*4000}
+                record={'parseStatus':'parsed','matchStatus':'matched','pollStatus':'processing_error','normalizedData':sample}
+                c.execute('DELETE FROM rm_records');c.execute('INSERT INTO rm_records VALUES(?,?)',(json.dumps(record),'processing_error'))
+                for kind in ('project','firmware'):
+                    document=c.execute('SELECT '+project._compact_sql('r',kind)+' FROM rm_records r').fetchone()[0]
+                    self.assertNotIn('SYNTHETIC-IRRELEVANT-MARKER',document)
+                    self.assertEqual(project._decode_evidence(document,kind),project.assess_record(record,kind))
 
     def test_controller_role_cases(self):
         for item in CASES["roles"]:
