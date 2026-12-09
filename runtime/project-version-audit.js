@@ -7,7 +7,7 @@
   const plain=value=>!!value&&typeof value==="object"&&!Array.isArray(value);
   const ROLES={main:"Главный контроллер",child:"Дочерний контроллер"};
   const CHANGES={changed:"Изменилось",unchanged:"Без изменений",unknown:"Нет данных для сравнения"};
-  const REASONS={no_poll:"Нет сопоставленного опроса устройства.",no_observation_in_period:"Нет сопоставленного опроса в выбранном периоде.",unusable_snapshot:"Опрос не разобран или связь с устройством не подтверждена.",read_failed:"Последний опрос не подтвердил чтение данных.",version_unavailable:"Версия проекта отсутствует или имеет неподтверждённый формат.",conflicting_versions:"Источники с одинаковым временем содержат разные значения или статусы.",unknown_time:"Время наблюдения не подтверждено.",known:"Версия прочитана из JSON."};
+  const REASONS={no_poll:"Нет сопоставленного опроса устройства.",no_observation_in_period:"Нет сопоставленного опроса в выбранном периоде.",unusable_snapshot:"Опрос не разобран или связь с устройством не подтверждена.",read_failed:"Последний опрос не подтвердил чтение данных.",version_unavailable:"Версия проекта отсутствует или имеет неподтверждённый формат.",conflicting_versions:"Источники с одинаковым временем содержат разные значения или статусы.",unknown_time:"Время наблюдения не подтверждено.",known_partial:"Версия присутствует в JSON, но опрос в целом неуспешен.",known:"Версия прочитана из JSON."};
   function declared(device,fields,headers,aliases={}){
     const values=[];
     for(const key of fields){const item=lookup(device,[key]);if(item.conflict)return null;if(item.present&&norm(item.value))values.push(norm(item.value));}
@@ -30,13 +30,31 @@
     if(typeof raw!=="string")return null;
     raw=raw.trim();return raw&&raw.length<=POLICY.maxVersionLength&&!/[\x00-\x1f\x7f]/.test(raw)?raw:null;
   }
+  function projectVersionValue(raw){const value=versionValue(raw);return value&&/^\d+\.\d+\.\d+\.0$/.test(value)?value.slice(0,-2):value;}
+  function configLookup(data,path){
+    let value=data;const trace=[];
+    for(const key of path){
+      for(let n=0;n<2&&plain(value)&&!Object.keys(value).some(k=>k.toLowerCase()===key.toLowerCase());n++){
+        if(Object.keys(value).some(k=>!["result","meta"].includes(k.toLowerCase())))break;
+        const result=lookup(value,["result"]),meta=lookup(value,["meta"]);if(result.conflict||meta.conflict)return {conflict:true};if(!plain(result.value)||meta.present&&!plain(meta.value))break;value=result.value;trace.push("result");
+      }
+      const item=lookup(value,[key]);if(item.conflict||!item.present)return item;value=item.value;trace.push(key);
+    }
+    return {present:true,value,conflict:false,sourcePath:trace.join(" → ")+(plain(value)?" → result":"")};
+  }
+  function projectObservation(data){
+    const primary=lookup(data,POLICY.projectPath),value=primary.conflict?null:projectVersionValue(primary.value);
+    if(primary.conflict||value!==null)return {value,conflict:primary.conflict,sourcePath:POLICY.projectPath.join(" → ")+(plain(primary.value)?" → result":"")};
+    for(const path of POLICY.projectFallbackPaths){const item=configLookup(data,path),fallback=item.conflict?null:projectVersionValue(item.value);if(fallback!==null)return {value:fallback,conflict:false,sourcePath:item.sourcePath};}
+    return {value:null,conflict:false,sourcePath:POLICY.projectPath.join(" → ")};
+  }
   function assessRecord(record){
     const data=plain(record?.normalizedData)?record.normalizedData:{};
     const read=record?.parseStatus==="parsed"&&record?.matchStatus==="matched"&&(record.pollStatus==="success"||record.operationalStatus==="success"||data.ok===true||["success","partial"].includes(data.pollingDiagnostics?.jsonStatus));
-    const project=lookup(data,POLICY.projectPath),firmware=lookup(data,POLICY.firmwarePath);
-    const value=read&&!project.conflict?versionValue(project.value):null,fw=read&&!firmware.conflict?firmwareName(firmware.value):null;
-    const reason=record?.parseStatus!=="parsed"||record?.matchStatus!=="matched"?"unusable_snapshot":!read?"read_failed":project.conflict?"conflicting_versions":value===null?"version_unavailable":"known";
-    return {readState:value===null?"unknown":"known",reason,projectVersion:value,firmwareVersion:fw,signature:JSON.stringify([reason,value,fw]),sourcePath:POLICY.projectPath.join(" → ")+(plain(project.value)?" → result":"")};
+    const project=projectObservation(data),firmware=lookup(data,POLICY.firmwarePath);
+    const matched=record?.parseStatus==="parsed"&&record?.matchStatus==="matched",value=matched&&!project.conflict?project.value:null,fw=matched&&!firmware.conflict?firmwareName(firmware.value):null;
+    const reason=!matched?"unusable_snapshot":project.conflict?"conflicting_versions":value!==null?read?"known":"known_partial":!read?"read_failed":"version_unavailable",status=record.operationalStatus||record.pollStatus||"unknown";
+    return {readState:value===null?"unknown":"known",completeRead:read&&value!==null,pollStatus:POLICY.pollStatuses.includes(status)?status:"unknown",reason,projectVersion:value,firmwareVersion:fw,signature:JSON.stringify([reason,value,fw]),sourcePath:project.sourcePath};
   }
   function firmwareName(raw){let value=versionValue(raw);if(value===null)return null;while(/\([^()]*\)/.test(value))value=value.replace(/\([^()]*\)/g," ");return value.replace(/\s+/g," ").trim()||null;}
   const compactMac=value=>String(value||"").toLowerCase().replace(/[^a-f0-9]/g,"");
@@ -49,7 +67,7 @@
     for(const value of Object.values(f))if(value!==undefined&&value!==null&&(typeof value!=="string"||value.length>512))return invalid();
     if(f.vip==="all")delete f.vip;if(f.vip&&!["yes","no"].includes(f.vip))return invalid();
     for(const [key,allowed]of [["controllerRole",["all","main","child"]],["change",["all","changed","unchanged","unknown"]],["versionSelection",["all","exact","other","unknown"]],["period",["all","today","7d","30d","90d","180d","365d","custom"]]])if(!allowed.includes(f[key]))return invalid();
-    for(const key of ["firmwareVersion","projectVersion","previousVersion"])if(f[key]){const value=versionValue(f[key]);if(value===null)return invalid();f[key]=value;}
+    for(const key of ["firmwareVersion","projectVersion","previousVersion"])if(f[key]){const value=key==="firmwareVersion"?versionValue(f[key]):projectVersionValue(f[key]);if(value===null)return invalid();f[key]=value;}
     if(f.versionSelection==="exact"&&!f.projectVersion)return invalid();
     if(f.mac){f.mac=compactMac(f.mac);if(!/^[a-f0-9]{12}$/.test(f.mac))return invalid();}
     if(f.column&&!Object.hasOwn(COLUMNS,f.column))return invalid();
@@ -87,20 +105,20 @@
     const output=[];
     for(const candidates of groups.values()){
       const strength=Math.max(...candidates.map(item=>item.time.strength)),best=candidates.filter(item=>item.time.strength===strength).sort((a,b)=>String(a.record.id)<String(b.record.id)?-1:1),chosen=best.at(-1);
-      let state={...chosen.audit};if(!chosen.time.at||new Set(best.map(item=>item.audit.signature)).size>1)state={...state,readState:"unknown",reason:chosen.time.at?"conflicting_versions":"unknown_time",projectVersion:null,firmwareVersion:null};
-      output.push({...state,at:chosen.time.at,timeBasis:chosen.time.strength?"payload_observation":chosen.time.basis,snapshotId:chosen.record.id,filename:chosen.record.sourceRelativePath||chosen.record.filename||"",sourceCount:best.length});
+      let state={...chosen.audit};if(!chosen.time.at||new Set(best.map(item=>item.audit.signature)).size>1)state={...state,readState:"unknown",completeRead:false,pollStatus:"unknown",reason:chosen.time.at?"conflicting_versions":"unknown_time",projectVersion:null,firmwareVersion:null};
+      output.push({...state,completeRead:state.readState==="known"&&state.completeRead,at:chosen.time.at,timeBasis:chosen.time.strength?"payload_observation":chosen.time.basis,snapshotId:chosen.record.id,filename:chosen.record.sourceRelativePath||chosen.record.filename||"",sourceCount:best.length});
     }
     output.sort((a,b)=>a.at<b.at?-1:a.at>b.at?1:String(a.snapshotId)<String(b.snapshotId)?-1:1);
     let previous=null;
-    for(const row of output){Object.assign(row,{previousVersion:previous?.projectVersion??null,previousAt:previous?.at||"",previousSnapshotId:previous?.snapshotId||null,previousFilename:previous?.filename||"",change:row.readState!=="known"||!previous?"unknown":previous.projectVersion===row.projectVersion?"unchanged":"changed"});if(row.readState==="known")previous=row;}
+    for(const row of output){Object.assign(row,{previousVersion:previous?.projectVersion??null,previousAt:previous?.at||"",previousSnapshotId:previous?.snapshotId||null,previousFilename:previous?.filename||"",change:row.readState!=="known"||!previous?"unknown":previous.projectVersion===row.projectVersion?"unchanged":"changed"});if(row.completeRead)previous=row;}
     return output;
   }
   const inPeriod=(row,period)=>!period.from&&!period.toExclusive||!!row.at&&(!period.from||row.at>=period.from)&&(!period.toExclusive||row.at<period.toExclusive);
   function collect(data,f,period){
     const devices=metadata(data,f),histories=new Map(),latest=[];
     for(const row of data.pollingResults||[]){if(!row.deviceId)continue;if(!histories.has(row.deviceId))histories.set(row.deviceId,[]);histories.get(row.deviceId).push(row);}
-    for(const device of devices){const found=frames(histories.get(device.id)||[]).filter(row=>!period.toExclusive||row.at&&row.at<period.toExclusive),known=found.filter(row=>row.readState==="known"),chosen=known.at(-1),withinPeriod=!!chosen&&inPeriod(chosen,period);
-      latest.push({...device,...(chosen||{at:"",timeBasis:"unavailable",snapshotId:null,filename:"",sourceCount:0,projectVersion:null,firmwareVersion:null,previousVersion:null,previousAt:"",previousSnapshotId:null,previousFilename:"",change:"unknown",readState:"unknown",reason:found.at(-1)?.reason||"no_poll",sourcePath:POLICY.projectPath.join(" → ")}),withinPeriod,newerUnusable:chosen?found.filter(row=>row.at>chosen.at).length:found.length,...(!withinPeriod?{change:"unknown"}:{})});
+    for(const device of devices){const found=frames(histories.get(device.id)||[]).filter(row=>!period.toExclusive||row.at&&row.at<period.toExclusive),last=found.at(-1),chosen=last?.readState==="known"?last:found.filter(row=>row.completeRead).at(-1),withinPeriod=!!chosen&&inPeriod(chosen,period),selectedIsLatest=!!chosen&&chosen.snapshotId===last?.snapshotId;
+      latest.push({...device,...(chosen||{at:"",timeBasis:"unavailable",snapshotId:null,filename:"",sourceCount:0,completeRead:false,projectVersion:null,firmwareVersion:null,previousVersion:null,previousAt:"",previousSnapshotId:null,previousFilename:"",change:"unknown",readState:"unknown",reason:last?.reason||"no_poll",sourcePath:POLICY.projectPath.join(" → ")}),withinPeriod,newerUnusable:chosen?found.filter(row=>row.at>chosen.at).length:found.length,latestAt:last?.at||"",latestSnapshotId:last?.snapshotId||null,latestFilename:last?.filename||"",latestStatus:last?.pollStatus||"unknown",latestProjectVersion:last?.projectVersion??null,latestReason:last?.reason||"no_poll",selectedIsLatest,...(!withinPeriod||!selectedIsLatest?{change:"unknown"}:{})});
     }
     return {baseControllers:devices.length,latest};
   }
@@ -141,6 +159,6 @@
     for(const row of raw){if(f.firmwareVersion&&row.firmwareVersion!==f.firmwareVersion||!rowMatches(row,f,top))continue;const value=column==="mac"?compactMac(row.mac):row[column],label=column==="change"?CHANGES[value]:column==="locationId"?row.locationName:column==="mac"?row.mac:value,query=norm(f.columnSearch);if(!value||!norm(label+" "+value).includes(query)&&!(column==="mac"&&/^[a-f0-9:.\-\s]+$/.test(query)&&compactMac(query)&&value.includes(compactMac(query))))continue;const old=values.get(value);values.set(value,{value,label:old&&old.label<label?old.label:label,count:(old?.count||0)+1});}
     const list=[...values.values()].sort((a,b)=>a.label<b.label?-1:a.label>b.label?1:0);return {options:list.slice(page*size,(page+1)*size),hasNext:list.length>(page+1)*size};
   }
-  const api={POLICY,ROLES,CHANGES,COLUMNS,REASONS,norm,controllerRole,versionValue,firmwareName,assessRecord,observationTime:timeSource.snapshotTime,filtersFor,resolvePeriod,matchesMetadata,frames,buildView,buildFacets,columnOptions};
+  const api={POLICY,ROLES,CHANGES,COLUMNS,REASONS,norm,controllerRole,versionValue,projectVersionValue,configLookup,projectObservation,firmwareName,assessRecord,observationTime:timeSource.snapshotTime,filtersFor,resolvePeriod,matchesMetadata,frames,buildView,buildFacets,columnOptions};
   root.MVP_PROJECT_VERSION_AUDIT=api;if(typeof module==="object"&&module.exports)module.exports=api;
 })(globalThis);

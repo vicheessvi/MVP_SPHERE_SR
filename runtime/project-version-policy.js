@@ -3,7 +3,7 @@
   const policy=/* PROJECT_VERSION_POLICY_JSON_START */
   {
     "schemaVersion": 1,
-    "ruleVersion": "controller-project-known-pairs-v2",
+    "ruleVersion": "controller-project-config-latest-v3",
     "classFields": ["equipmentTypeRaw", "equipmentTypeNormalized"],
     "typeFields": ["modelTypeRaw", "modelTypeNormalized"],
     "classHeaders": ["Класс оборудования", "Тип оборудования"],
@@ -13,7 +13,9 @@
     "classAliases": {"controller": "controller", "контроллер": "controller", "device": "device", "дочернее устройство": "device"},
     "childType": "контроллер",
     "projectPath": ["webBlocks", "Project Info", "Version"],
+    "projectFallbackPaths": [["controllerConfig", "projfilevers"], ["webBlocks", "controllerConfig", "projfilevers"], ["webBlocks", "Project Info", "controllerConfig", "projfilevers"], ["webBlocks", "Project Info", "TLP Project", "controllerConfig", "projfilevers"]],
     "firmwarePath": ["webBlocks", "Firmware", "Version"],
+    "pollStatuses": ["success", "authorization_error", "network_unreachable", "processing_error", "not_implemented", "unsupported", "protocol_required", "unmatched", "not_polled", "partial", "unknown"],
     "maxVersionLength": 160
   }
   /* PROJECT_VERSION_POLICY_JSON_END */;

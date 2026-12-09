@@ -28,7 +28,11 @@ def device(i):
 def polls(row,i):
     if i%6==5:return []
     def observation(suffix,day,value,fw,ok=True):
-        return {"id":row["id"]+suffix,"deviceId":row["id"],"filename":row["ipNormalized"]+".json","rawSha256":hashlib.sha256((row["id"]+suffix).encode()).hexdigest(),"parseStatus":"parsed","matchStatus":"matched","pollStatus":"success" if ok else "processing_error","capturedAt":"2026-12-07T10:00:00Z","observationAt":f"2026-12-{day:02}T10:00:00Z","observationAtSource":"payload_captured_at","normalizedData":{"ok":ok,"webBlocks":{"Project Info":{"Version":{"meta":{"uri":"/synthetic-project"},"result":value},"ignored":"x"*1024},"Firmware":{"Version":fw}}}}
+        item={"id":row["id"]+suffix,"deviceId":row["id"],"filename":row["ipNormalized"]+".json","rawSha256":hashlib.sha256((row["id"]+suffix).encode()).hexdigest(),"parseStatus":"parsed","matchStatus":"matched","pollStatus":"success" if ok else "processing_error","capturedAt":"2026-12-07T10:00:00Z","observationAt":f"2026-12-{day:02}T10:00:00Z","observationAtSource":"payload_captured_at","normalizedData":{"ok":ok,"webBlocks":{"Project Info":{"Version":{"meta":{"uri":"/synthetic-project"},"result":value},"ignored":"x"*1024},"Firmware":{"Version":fw}}}}
+        if i%4==0 and value is not None:
+            item["normalizedData"]["controllerConfig"]={"projfilevers":value}
+            del item["normalizedData"]["webBlocks"]["Project Info"]["Version"]
+        return item
     mode=i%6;value="2.0" if mode==1 else None if mode in (3,4) else "1.1" if i%4==0 else "1.2"
     if i==18:value="=1+1"
     result=[] if mode==2 else [observation("-old",1,"2.0" if mode==1 else "1.0","3.0")]

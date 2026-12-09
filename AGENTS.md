@@ -18,6 +18,18 @@
 ## Правила работы агента
 
 - Feature 071 / ADR-0075 по уточнению администратора заменяет semantics070:
+  Follow-up 2026-12-09 / ADR-0076 уточняет: Project Info.Version primary, при
+  отсутствии usable значения — own controllerConfig.projfilevers по фиксированным
+  approved paths (включая result containers/TLP Project), без поиска в connected
+  devices. Reader JS/SQL + новая safe projection root leaf; source payload не менять.
+  В таблице и XLSX обязательно latest poll time/status/file/version независимо от
+  общего исхода. Сравнение — latest readable value против предшествующего complete
+  JSON; failed value-present явно partial, не success. Если свежей версии нет,
+  retain last-known с реальной датой, comparison unknown, ошибку не скрывать.
+  Producer восстанавливает дублирование из existing config/TLP reads, без новой
+  сети; meta.uri только exact выбранный resource URI, не новый request target.
+  Ниже прежнее описание двух known уточнено этими правилами. Отдельный fix
+  Version/version-conflict администратор отклонил, не включать в эту доработку.
   project-analytics показывает одну пару двух последних пригодных полных JSON с
   прочитанной версией одного устройства, НЕ требует того же имени проекта.
   Новые ошибки/пустые/конфликтные группы не стирают last-known. Дата реальная;
@@ -28,6 +40,10 @@
   projectVersion; firmware display без сбалансированных скобок, source не менять.
   Header popovers change/current/previous/location/IP/MAC — whitelist/search/
   страницы<=100, общие table/rings/XLSX filters, Escape/focus/abort/stale guards.
+  Project table display: wrench before table title toggles only location/address/
+  MAC; all three default hidden, per-controller session state separate from filters.
+  Visibility updates local DOM only, never queries/changes data or XLSX headers;
+  XLSX always includes all three. No localStorage/IndexedDB or settings DB write.
   Главный controller сохраняет код/ID; новый child_controller — Класс оборудования
   Дочернее устройство + Тип/Тим Контроллер; главный — Класс Контроллер. Technical
   controller/device совместимые aliases в shared policy. Каждый SR device только

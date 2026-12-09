@@ -17,6 +17,13 @@ CASES=json.loads((Path(__file__).resolve().parents[1]/"tests/fixtures/project-ve
 
 
 class ProjectRuleTests(unittest.TestCase):
+    def test_controller_config_fallback_paths(self):
+        for data in ({"controllerConfig":{"projfilevers":"0.0.304.0"}},
+                     {"webBlocks":{"controllerConfig":{"result":{"projfilevers":"0.0.304.0"}}}},
+                     {"webBlocks":{"Project Info":{"TLP Project":{"controllerConfig":{"meta":{},"result":{"projfilevers":"0.0.304.0"}}}}}}):
+            record={"parseStatus":"parsed","matchStatus":"matched","pollStatus":"success","normalizedData":data}
+            self.assertEqual(project.assess_record(record)["projectVersion"],"0.0.304")
+
     def test_controller_role_cases(self):
         for item in CASES["roles"]:
             with self.subTest(case=item["id"]):self.assertEqual(project.controller_role(item["device"]),item["role"])
@@ -58,10 +65,27 @@ class ProjectViewTests(unittest.TestCase):
         self.assertEqual(self.view({"controllerRole":"child"})["denominator"],2)
         self.assertEqual(self.view({"search":"020000000010"})["denominator"],1)
 
+    def test_sql_reads_saved_controller_config_without_reimport(self):
+        poll=self.poll("config-only","a",5,None)
+        poll["normalizedData"]["webBlocks"]["Project Info"]={"TLP Project":{"controllerConfig":{"meta":{},"result":{"projfilevers":"0.0.304.0"}}}}
+        self.publish([poll]);row=next(r for r in self.view()["rows"] if r["id"]=="a")
+        self.assertEqual(row["projectVersion"],"0.0.304");self.assertIn("controllerConfig",row["sourcePath"])
+        self.assertEqual(self.view({"projectVersion":"0.0.304.0"})["total"],1)
+
+    def test_latest_failed_poll_with_version_compares_to_last_complete(self):
+        partial=self.poll("partial-a","a",5,None,ok=False)
+        partial["normalizedData"]["controllerConfig"]={"projfilevers":"1.2"}
+        self.publish([partial]);row=next(r for r in self.view()["rows"] if r["id"]=="a")
+        self.assertEqual(row["projectVersion"],"1.2");self.assertEqual(row["previousVersion"],"1.1");self.assertEqual(row["change"],"changed");self.assertEqual(row["latestStatus"],"processing_error");self.assertFalse(row["completeRead"])
+        newer={**partial,"id":"partial-a-newer","observationAt":"2026-12-06T10:00:00Z","normalizedData":{"ok":False,"controllerConfig":{"projfilevers":"1.3"}}}
+        self.publish([newer]);row=next(r for r in self.view()["rows"] if r["id"]=="a")
+        self.assertEqual(row["previousVersion"],"1.1");self.assertEqual(row["projectVersion"],"1.3")
+
     def test_known_pair_survives_late_failure_period_and_singleton(self):
         self.publish([self.poll("a-failure","a",7,None,ok=False)])
         row=next(r for r in self.view()["rows"] if r["id"]=="a")
         self.assertEqual(row["projectVersion"],"1.1");self.assertEqual(row["previousVersion"],"1.0")
+        self.assertEqual(row["latestStatus"],"processing_error");self.assertEqual(row["latestAt"],"2026-12-07T10:00:00.000Z");self.assertEqual(row["change"],"unknown")
         old=next(r for r in self.view({"period":"custom","dateFrom":"2026-12-06","dateTo":"2026-12-08"})["rows"] if r["id"]=="a")
         self.assertEqual(old["projectVersion"],"1.1");self.assertFalse(old["withinPeriod"]);self.assertEqual(old["change"],"unknown")
         self.publish([self.poll("c-single","c",5,"8.0","4.0 (build 1)")])
@@ -111,7 +135,7 @@ class ProjectViewTests(unittest.TestCase):
         result=self.view({"projectVersion":"1.1"});self.assertEqual(result["rows"][0]["id"],"a")
         failure=self.poll("a-failure","a",5,None,"3.1",False);unbound={**self.poll("unbound",None,6,"9.0"),"matchStatus":"category_conflict","filename":"192.0.2.11.json"}
         self.publish([failure,unbound])
-        rows={r["id"]:r for r in self.view()["rows"]};self.assertEqual(rows["a"]["projectVersion"],"1.1");self.assertEqual(rows["a"]["change"],"changed");self.assertEqual(rows["c"]["reason"],"no_poll")
+        rows={r["id"]:r for r in self.view()["rows"]};self.assertEqual(rows["a"]["projectVersion"],"1.1");self.assertEqual(rows["a"]["change"],"unknown");self.assertEqual(rows["a"]["latestStatus"],"processing_error");self.assertEqual(rows["c"]["reason"],"no_poll")
         self.assertEqual(self.view({"projectVersion":"missing"})["total"],0)
 
     def test_readonly_pages_and_scalar_facets(self):
@@ -177,7 +201,7 @@ class ProjectViewTests(unittest.TestCase):
             js=json.loads(result.stdout)
             for key in ("denominator","total","matchedDevices","summary","firmwareVersions","period"):self.assertEqual(sql[key],js[key],(filters,key))
             for left,right in zip(sql["rows"],js["rows"]):
-                for key in ("id","role","projectVersion","firmwareVersion","previousVersion","change","withinPeriod","newerUnusable","at","timeBasis","sourceCount"):self.assertEqual(left[key],right[key],(filters,key))
+                for key in ("id","role","projectVersion","firmwareVersion","previousVersion","change","withinPeriod","newerUnusable","at","timeBasis","sourceCount","latestAt","latestStatus","latestProjectVersion","selectedIsLatest","completeRead"):self.assertEqual(left[key],right[key],(filters,key))
 
 
 if __name__=="__main__":unittest.main()

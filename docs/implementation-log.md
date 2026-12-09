@@ -2,6 +2,30 @@
 
 Этот журнал фиксирует только значимые изменения проекта.
 
+## 2026-12-09 — компактные столбцы анализа проектов
+
+Только «Анализ версий проектов»: гаечный ключ слева от названия таблицы открывает
+три accessible switches Локация/Адрес/MAC, по умолчанию off. Выбор — session UI
+state, не filters/DB/browser storage. Тумблеры обновляют DOM без нового расчёта,
+не сбрасывают фильтры/страницу/экспорт. XLSX schema остаётся полной всегда.
+Fixed-width headers contain filter buttons without overlap; default table is
+narrower. Regression covers defaults, switching, no extra requests and full XLSX.
+
+## 2026-12-09 — controllerConfig и видимость последнего опроса
+
+Follow-up feature071 / ADR-0076: Project Info.Version получает резервный источник
+controllerConfig.projfilevers из фиксированных own paths, включая result/TLP.
+JS/SQL читают уже сохранённые значения без переписывания records; новый import
+сохраняет только нужный root leaf, не сырой конфиг. Producer reproduction:
+empty direct config + wrapped usable TLP config ранее давали missing Version;
+исправлено без расширения сети и с exact meta.uri guard.
+
+Latest poll time/status/file/value теперь в таблице и XLSX, даже при неуспехе.
+Есть value — compare against preceding complete; нет — last-known с его датой,
+unknown comparison и видимая ошибка. Этот вариант подтвердил администратор.
+Добавлен bounded scalar assessment cache; no DB/data ceiling. Отдельный конфликт
+Version/version не исправляется по явному отказу администратора.
+
 ## 2026-12-09 — известные версии, header filters и глобальные роли контроллеров
 
 Feature071 / ADR-0075 заменяет semantics070 по новому требованию администратора.

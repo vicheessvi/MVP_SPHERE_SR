@@ -2,6 +2,13 @@
 
 ## Feature 071 — последние пригодные версии и глобальные типы контроллеров
 
+- Follow-up ADR-0076 / `controller-config-followup.md`: primary Version + fixed
+  controllerConfig.projfilevers fallback, narrow SQL/result envelopes, root safe
+  import leaf. Latest attempt stays visible even on failure; last-known retained
+  on missing fresh value with unknown comparison, last complete supplies predecessor.
+  Extron producer unwraps exact selected config resource and own nested TLP config;
+  empty direct config no longer masks usable nested data. No new vendor requests.
+
 - `specs/071-project-version-controller-types/`, ADR-0075 supersedes semantics070.
 - Shared project policy: localized/technical main/child aliases, one device/type.
   `project_versions.py`/`project-version-audit.js`: last two known per-device,
@@ -9,6 +16,9 @@
 - `project-version-view.js`: unified table/manual version filter/six accessible
   header popovers; `project-column-options` bounded search/self-filter exclusion.
   Same selection for rings/table/all-row XLSX; prepared export safeguards unchanged.
+- Project table wrench/session display toggles live in project-version-view only:
+  location/address/MAC hidden by default; local DOM updates, no filter/SQL request.
+  Full XLSX schema independent of visibility; compact fixed table/header layout.
 - `app.js`/product/device catalog: child classification/JSON routing, primary
   label, existing Extron transport, stable legacy fallback identity. No new writes.
 - `read_model.py`: derived category migration/response only, source key/payload/

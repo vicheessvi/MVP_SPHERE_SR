@@ -249,10 +249,24 @@ def _compact(value: dict[str, Any]) -> dict[str, Any]:
     return {key: child for key, child in value.items() if child is not None}
 
 
-def build_web_blocks(values: dict[str, Any], ip: str) -> dict[str, Any]:
+def _config_object(raw: Any, expected_uri: str | None = None) -> dict[str, Any]:
+    # Decode only the existing response, never request a URI from metadata.
+    for _ in range(2):
+        if not isinstance(raw,dict):return {}
+        if not set(raw).issubset({"result","meta"}) or "result" not in raw:return raw
+        if "meta" in raw and (not isinstance(raw["meta"],dict) or not expected_uri or raw["meta"].get("uri")!=expected_uri):return {}
+        raw=raw["result"]
+    return raw if isinstance(raw,dict) else {}
+
+
+def build_web_blocks(values: dict[str, Any], ip: str, resources: dict[str,str] | None = None) -> dict[str, Any]:
     lan_source = values.get("allLan") if isinstance(values.get("allLan"), dict) else {}
-    tlp = values.get("tlpProject") if isinstance(values.get("tlpProject"), dict) else {}
-    config = values.get("controllerConfig") if isinstance(values.get("controllerConfig"), dict) else (deep_find(tlp, ["controllerconfig"]) or {})
+    resources=resources or {}
+    tlp = _config_object(values.get("tlpProject"),resources.get("tlpProject"))
+    direct=_config_object(values.get("controllerConfig"),resources.get("controllerConfig"))
+    nested=_config_object(next((value for key,value in tlp.items() if key.casefold()=="controllerconfig"),None),resources.get("controllerConfig"))
+    configs=[direct,nested]
+    config=next((item for item in configs if _first_defined(item.get("projfilevers"),item.get("version")) is not None),direct or nested)
     connected = values.get("connectedDevices") if isinstance(values.get("connectedDevices"), list) else (deep_find(tlp, ["systemdevs", "connecteddevices"]) or [])
     if not isinstance(connected, list):
         connected = []
@@ -277,6 +291,9 @@ def build_web_blocks(values: dict[str, Any], ip: str) -> dict[str, Any]:
         "Connected Devices": connected,
         "TLP Project": tlp if tlp else None,
     })
+    if version is not None:
+        # Safe duplicate leaf, no whole raw config copy; preserves source for future readers.
+        project["controllerConfig"]={"projfilevers":version}
     lan = _compact({
         "DHCP": _format_dhcp(_first_defined(values.get("dhcp"), deep_find(lan_source, ["dhcp"]))),
         "Host Name": values["hostName"] if isinstance(values.get("hostName"),str) else _first_defined(values.get("hostName"), deep_find(lan_source, ["hostname"]), deep_find(tlp, ["hostname"])),
@@ -403,7 +420,7 @@ def poll_extron_device(device: dict[str, Any], credentials: Any, options: dict[s
     evidence = sum(values.get(key) is not None for key in ("modelName", "serialNumber", "fwVersion", "macAddress"))
     if evidence == 0:
         return {**base, "failedStage": "resources", "safeError": "resource_schema_unconfirmed", "webInterface": {"ok": True, "evidence": "Extron web UI markers and dynamic resources found", "markers": discovery["markers"]}, "diagnostics": {"discoveredResourceKeys": list(discovery["resources"]), "resourceErrors": resource_errors}}
-    result={**base, "ok": True, "uptimeObservedAt": uptime_observed_at, "webInterface": {"ok": True, "evidence": "Extron web UI markers and dynamic resources found", "markers": discovery["markers"], "insecureTls": not reject_unauthorized}, "webBlocks": build_web_blocks(values, ip), "readMode": "targeted", "diagnostics": {"discoveredResourceKeys": list(discovery["resources"]), "resourceErrors": resource_errors}}
+    result={**base, "ok": True, "uptimeObservedAt": uptime_observed_at, "webInterface": {"ok": True, "evidence": "Extron web UI markers and dynamic resources found", "markers": discovery["markers"], "insecureTls": not reject_unauthorized}, "webBlocks": build_web_blocks(values, ip, discovery["resources"]), "readMode": "targeted", "diagnostics": {"discoveredResourceKeys": list(discovery["resources"]), "resourceErrors": resource_errors}}
     if "hostName" in discovery["resources"]:
         value=values.get("hostName")
         read=("hostName" not in resource_errors and isinstance(value,str) and len(value)<=512 and not re.search(r"[\x00-\x1f\x7f]",value))

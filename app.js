@@ -1529,6 +1529,9 @@
       webInterface: getCaseInsensitive(payload, "webInterface") ?? null,
       webBlocks: getCaseInsensitive(payload, "webBlocks") ?? null
     };
+    // Retain only the administrator-confirmed version leaf, not raw controller config.
+    const configVersion=PROJECT_AUDIT.configLookup(payload,["controllerConfig","projfilevers"]);
+    if(configVersion.present&&!configVersion.conflict&&PROJECT_AUDIT.versionValue(configVersion.value)!==null)projected.controllerConfig={projfilevers:PROJECT_AUDIT.versionValue(configVersion.value)};
     const hostObservation=HOSTNAME_AUDIT?.lookup(payload,["hostName"]);
     if(hostObservation?.present||hostObservation?.conflict)projected.hostName=HOSTNAME_AUDIT.canonicalProjection(hostObservation.conflict?null:hostObservation.value);
     const observedModel = auditModelToken(getCaseInsensitive(getCaseInsensitive(projected.webBlocks, "Device Info"), "Model"));

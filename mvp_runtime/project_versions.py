@@ -75,17 +75,51 @@ def version_value(raw):
     return raw if raw and len(raw)<=POLICY["maxVersionLength"] and not re.search(r"[\x00-\x1f\x7f]",raw) else None
 
 
+def project_version_value(raw):
+    value=version_value(raw)
+    return value[:-2] if value and re.fullmatch(r"\d+\.\d+\.\d+\.0",value) else value
+
+
+def config_lookup(data,path):
+    value=data;trace=[]
+    for key in path:
+        for _ in range(2):
+            if not isinstance(value,dict) or any(k.casefold()==key.casefold() for k in value):break
+            if any(k.casefold() not in ("result","meta") for k in value):break
+            present,result,conflict=hostname_audit.lookup(value,["result"]);mp,meta,mc=hostname_audit.lookup(value,["meta"])
+            if conflict or mc:return False,None,True,""
+            if not isinstance(result,dict) or mp and not isinstance(meta,dict):break
+            value=result;trace.append("result")
+        present,value,conflict=hostname_audit.lookup(value,[key])
+        if conflict or not present:return present,value,conflict,""
+        trace.append(key)
+    return True,value,False," → ".join(trace)+(" → result" if isinstance(value,dict) else "")
+
+
+def project_observation(data):
+    _,raw,conflict=hostname_audit.lookup(data,POLICY["projectPath"])
+    value=project_version_value(raw) if not conflict else None
+    primary=" → ".join(POLICY["projectPath"])+(" → result" if isinstance(raw,dict) else "")
+    if conflict or value is not None:return value,conflict,primary
+    for path in POLICY["projectFallbackPaths"]:
+        _,raw,conflict,source=config_lookup(data,path)
+        value=project_version_value(raw) if not conflict else None
+        if value is not None:return value,False,source
+    return None,False,primary
+
+
 def assess_record(record):
     data=record.get("normalizedData") if isinstance(record.get("normalizedData"),dict) else {}
     diagnostics=data.get("pollingDiagnostics") if isinstance(data.get("pollingDiagnostics"),dict) else {}
     matched=record.get("parseStatus")=="parsed" and record.get("matchStatus")=="matched"
     read=matched and (record.get("pollStatus")=="success" or record.get("operationalStatus")=="success" or data.get("ok") is True or diagnostics.get("jsonStatus") in ("success","partial"))
-    _,raw,conflict=hostname_audit.lookup(data,POLICY["projectPath"]);_,firmware,fw_conflict=hostname_audit.lookup(data,POLICY["firmwarePath"])
-    value=version_value(raw) if read and not conflict else None;fw=firmware_name(firmware) if read and not fw_conflict else None
-    reason="unusable_snapshot" if not matched else "read_failed" if not read else "conflicting_versions" if conflict else "version_unavailable" if value is None else "known"
-    return {"readState":"unknown" if value is None else "known","reason":reason,"projectVersion":value,"firmwareVersion":fw,
+    raw,conflict,source=project_observation(data);_,firmware,fw_conflict=hostname_audit.lookup(data,POLICY["firmwarePath"])
+    value=raw if matched and not conflict else None;fw=firmware_name(firmware) if matched and not fw_conflict else None
+    reason="unusable_snapshot" if not matched else "conflicting_versions" if conflict else ("known" if read else "known_partial") if value is not None else "read_failed" if not read else "version_unavailable"
+    status=record.get("operationalStatus") or record.get("pollStatus") or "unknown"
+    return {"readState":"unknown" if value is None else "known","completeRead":bool(read and value is not None),"pollStatus":status if status in POLICY["pollStatuses"] else "unknown","reason":reason,"projectVersion":value,"firmwareVersion":fw,
             "signature":json.dumps([reason,value,fw],ensure_ascii=False,separators=(",",":")),
-            "sourcePath":" → ".join(POLICY["projectPath"])+(" → result" if isinstance(raw,dict) else "")}
+            "sourcePath":source}
 
 
 def firmware_name(raw):
@@ -109,7 +143,7 @@ def filters_for(raw,reference=True):
         if f[key] not in allowed:raise WorkspaceError("db_filter_invalid")
     for key in ("firmwareVersion","projectVersion","previousVersion"):
         if f.get(key):
-            value=version_value(f[key])
+            value=version_value(f[key]) if key=="firmwareVersion" else project_version_value(f[key])
             if value is None:raise WorkspaceError("db_filter_invalid")
             f[key]=value
     if f["versionSelection"]=="exact" and not f.get("projectVersion"):raise WorkspaceError("db_filter_invalid")
@@ -193,13 +227,32 @@ def facets(model,c,raw):
     return {**result,"selected":selected}
 
 
+def _narrow_sql(document,tree,counter,wrappers=0):
+    index=counter[0];counter[0]+=1;n="pvj"+str(index);typed=hostname_audit._typed_json(n)
+    choices=[];keys=[]
+    for key,child in tree.items():
+        literal=hostname_audit._literal(key.lower());keys.append(literal)
+        if child:
+            narrow=_narrow_sql(n+".value",child,counter,2 if key.lower() in ("controllerconfig","tlp project") else 0)
+            choices.append("WHEN lower("+n+".key)="+literal+" AND "+n+".type='object' THEN json("+narrow+")")
+    if wrappers:
+        keys.extend(["'result'","'meta'"])
+        narrow=_narrow_sql(n+".value",tree,counter,wrappers-1)
+        choices.append("WHEN lower("+n+".key)='result' AND "+n+".type='object' THEN json("+narrow+")")
+        choices.append("WHEN lower("+n+".key)='meta' AND "+n+".type='object' THEN json('{}')")
+    expression="CASE "+" ".join(choices)+" ELSE "+typed+" END" if choices else typed
+    return "coalesce((SELECT json_group_object("+n+".key,"+expression+") FROM json_each("+document+") "+n+" WHERE lower("+n+".key) IN ("+",".join(keys)+")),'{}')"
+
+
 @lru_cache(maxsize=4)
 def _compact_sql(alias):
-    typed=hostname_audit._typed_json
-    # Only two Version properties are decoded. Project graphs/raw response metadata
-    # never cross this SQL projection. Existing scalar columns are the common fast path.
-    sections=f"coalesce((SELECT json_group_object(s.key,CASE WHEN s.type='object' THEN json(coalesce((SELECT json_group_object(v.key,{typed('v')}) FROM json_each(s.value) v WHERE lower(v.key)='version'),'{{}}')) ELSE {typed('s')} END) FROM json_each({alias}.payload,'$.normalizedData.webBlocks') s WHERE lower(s.key) IN ('project info','firmware')),'{{}}')"
-    return f"json_object('parseStatus',CASE WHEN {alias}.status='success' THEN 'parsed' ELSE json_extract({alias}.payload,'$.parseStatus') END,'matchStatus',CASE WHEN {alias}.status='success' THEN 'matched' ELSE json_extract({alias}.payload,'$.matchStatus') END,'pollStatus',{alias}.status,'normalizedData',json_object('ok',json_extract({alias}.payload,'$.normalizedData.ok'),'pollingDiagnostics',json_object('jsonStatus',json_extract({alias}.payload,'$.normalizedData.pollingDiagnostics.jsonStatus')),'webBlocks',json({sections})))"
+    tree={}
+    for path in [POLICY["projectPath"],POLICY["firmwarePath"],*POLICY["projectFallbackPaths"]]:
+        node=tree
+        for key in path:node=node.setdefault(key,{})
+    root=_narrow_sql("json_extract("+alias+".payload,'$.normalizedData')",tree,[0])
+    diagnostics=f"json_object('ok',CASE json_type({alias}.payload,'$.normalizedData.ok') WHEN 'true' THEN json('true') WHEN 'false' THEN json('false') ELSE NULL END,'pollingDiagnostics',json_object('jsonStatus',json_extract({alias}.payload,'$.normalizedData.pollingDiagnostics.jsonStatus')))"
+    return f"json_object('parseStatus',CASE WHEN {alias}.status='success' THEN 'parsed' ELSE json_extract({alias}.payload,'$.parseStatus') END,'matchStatus',CASE WHEN {alias}.status='success' THEN 'matched' ELSE json_extract({alias}.payload,'$.matchStatus') END,'pollStatus',{alias}.status,'normalizedData',json(json_patch({root},{diagnostics})))"
 
 
 @lru_cache(maxsize=8)
@@ -215,10 +268,14 @@ def _records(c,device,start=None,end=None,descending=False):
     return c.execute(_record_query(bool(start),bool(end),descending),[device,*([start] if start else []),*([end] if end else [])])
 
 
+@lru_cache(maxsize=2048)
+def _assess_evidence(document):return assess_record(json.loads(document))
+
+
 def _observation(row):
     if row["evidence"] is None:
-        assessment={"readState":"known","reason":"known","projectVersion":row["project"],"firmwareVersion":firmware_name(row["fw"]),"signature":json.dumps(["known",row["project"],firmware_name(row["fw"])],ensure_ascii=False,separators=(",",":")),"sourcePath":" → ".join(POLICY["projectPath"])}
-    else:assessment=assess_record(json.loads(row["evidence"]))
+        assessment={"readState":"known","completeRead":True,"pollStatus":"success","reason":"known","projectVersion":project_version_value(row["project"]),"firmwareVersion":firmware_name(row["fw"]),"signature":json.dumps(["known",project_version_value(row["project"]),firmware_name(row["fw"])],ensure_ascii=False,separators=(",",":")),"sourcePath":" → ".join(POLICY["projectPath"])}
+    else:assessment=_assess_evidence(row["evidence"]) if len(row["evidence"])<=16384 else assess_record(json.loads(row["evidence"]))
     return {**assessment,"snapshotId":row["key"],"at":row["at"],"timeBasis":"payload_observation" if row["strength"] else "file_last_modified" if row["at"] else "unavailable","sourceCount":1}
 
 
@@ -226,7 +283,7 @@ def _groups(cursor):
     key=None;chosen=None;signature=None;conflict=False;strength=-1;count=0
     def finish():
         result={**chosen,"sourceCount":count}
-        if conflict or not result["at"]:result.update(readState="unknown",reason="conflicting_versions" if result["at"] else "unknown_time",projectVersion=None,firmwareVersion=None)
+        if conflict or not result["at"]:result.update(readState="unknown",completeRead=False,pollStatus="unknown",reason="conflicting_versions" if result["at"] else "unknown_time",projectVersion=None,firmwareVersion=None)
         return result
     for raw in cursor:
         group=raw["at"] or "unknown:"+raw["key"]
@@ -248,7 +305,7 @@ def _previous(c,device,before):
     return None
 
 
-FRAME_COLS=("device","snapshotId","at","timeBasis","projectVersion","firmwareVersion","readState","reason","sourcePath","sourceCount","previousVersion","previousAt","previousSnapshotId","change","withinPeriod","newerUnusable")
+FRAME_COLS=("device","snapshotId","at","timeBasis","projectVersion","firmwareVersion","readState","reason","sourcePath","sourceCount","previousVersion","previousAt","previousSnapshotId","change","withinPeriod","newerUnusable","completeRead","latestAt","latestSnapshotId","latestStatus","latestProjectVersion","latestReason","selectedIsLatest")
 
 
 def _compared(frame,previous,period):
@@ -258,22 +315,26 @@ def _compared(frame,previous,period):
 
 
 def _frames(c,f,period):
-    definitions=",".join(key+(" INTEGER" if key in ("sourceCount","withinPeriod","newerUnusable") else " TEXT") for key in FRAME_COLS)
+    definitions=",".join(key+(" INTEGER" if key in ("sourceCount","withinPeriod","newerUnusable","completeRead","selectedIsLatest") else " TEXT") for key in FRAME_COLS)
     c.execute(f"CREATE TEMP TABLE pv_latest({definitions})")
     batch=[]
     def write():
         if batch:c.executemany("INSERT INTO pv_latest VALUES("+",".join("?" for _ in FRAME_COLS)+")",[tuple(row.get(key) for key in FRAME_COLS) for row in batch]);batch.clear()
     for device in c.execute("SELECT id FROM pv_devices").fetchall():
-        chosen=previous=None;skipped=0;reason="no_poll"
+        chosen=previous=last=None;skipped=0;reason="no_poll"
         for frame in _groups(_records(c,device["id"],end=period["toExclusive"],descending=True)):
-            if frame["readState"]=="known":
+            if last is None:
+                last=frame;reason=frame["reason"]
+                if frame["readState"]=="known":chosen=frame;continue
+            if frame["completeRead"]:
                 if chosen is None:chosen=frame
                 else:previous=frame;break
-            elif chosen is None:
-                if not skipped:reason=frame["reason"]
-                skipped+=1
-        empty={"snapshotId":None,"at":"","timeBasis":"unavailable","projectVersion":None,"firmwareVersion":None,"readState":"unknown","reason":reason,"sourcePath":" → ".join(POLICY["projectPath"]),"sourceCount":0}
-        batch.append({**_compared(chosen or empty,previous,period),"device":device["id"],"newerUnusable":skipped})
+            elif chosen is None:skipped+=1
+        empty={"snapshotId":None,"at":"","timeBasis":"unavailable","projectVersion":None,"firmwareVersion":None,"readState":"unknown","completeRead":False,"reason":reason,"sourcePath":" → ".join(POLICY["projectPath"]),"sourceCount":0}
+        selected=bool(chosen and last and chosen["snapshotId"]==last["snapshotId"])
+        compared=_compared(chosen or empty,previous,period)
+        if not selected:compared["change"]="unknown"
+        batch.append({**compared,"device":device["id"],"newerUnusable":skipped,"latestAt":last["at"] if last else "","latestSnapshotId":last["snapshotId"] if last else None,"latestStatus":last["pollStatus"] if last else "unknown","latestProjectVersion":last["projectVersion"] if last else None,"latestReason":last["reason"] if last else "no_poll","selectedIsLatest":selected})
         if len(batch)>=500:write()
     write();c.execute("CREATE UNIQUE INDEX pv_latest_device ON pv_latest(device)")
 
@@ -339,14 +400,16 @@ def read_page(c,meta,page,size):
     # Only selected page keys join source payload for provenance, never all history.
     row_sql="""WITH chosen AS (SELECT * FROM pv_selected WHERE position>? AND position<=? ORDER BY position)
         SELECT d.*,p.snapshotId,p.at,p.timeBasis,p.projectVersion,p.firmwareVersion,p.readState,p.reason,p.sourcePath,p.sourceCount,
-        p.previousVersion,p.previousAt,p.previousSnapshotId,p.change,p.withinPeriod,p.newerUnusable,
+        p.previousVersion,p.previousAt,p.previousSnapshotId,p.change,p.withinPeriod,p.newerUnusable,p.completeRead,p.latestAt,p.latestSnapshotId,p.latestStatus,p.latestProjectVersion,p.latestReason,p.selectedIsLatest,
         substr(coalesce(json_extract(r.payload,'$.sourceRelativePath'),json_extract(r.payload,'$.filename'),''),1,512) filename,
-        substr(coalesce(json_extract(pr.payload,'$.sourceRelativePath'),json_extract(pr.payload,'$.filename'),''),1,512) previousFilename
+        substr(coalesce(json_extract(pr.payload,'$.sourceRelativePath'),json_extract(pr.payload,'$.filename'),''),1,512) previousFilename,
+        substr(coalesce(json_extract(lr.payload,'$.sourceRelativePath'),json_extract(lr.payload,'$.filename'),''),1,512) latestFilename
         FROM chosen p JOIN pv_devices d ON d.id=p.device
         LEFT JOIN rm_records r ON r.label='pollingResults' AND r.key=p.snapshotId AND r.device=p.device
-        LEFT JOIN rm_records pr ON pr.label='pollingResults' AND pr.key=p.previousSnapshotId AND pr.device=p.device ORDER BY p.at DESC,d.name,p.device,p.snapshotId"""
+        LEFT JOIN rm_records pr ON pr.label='pollingResults' AND pr.key=p.previousSnapshotId AND pr.device=p.device
+        LEFT JOIN rm_records lr ON lr.label='pollingResults' AND lr.key=p.latestSnapshotId AND lr.device=p.device ORDER BY p.at DESC,d.name,p.device,p.snapshotId"""
     rows=[dict(row) for row in c.execute(row_sql,[page*size,page*size+size+1])]
-    for row in rows:row["vip"]=bool(row["vip"]);row["withinPeriod"]=bool(row["withinPeriod"])
+    for row in rows:row["vip"]=bool(row["vip"]);row["withinPeriod"]=bool(row["withinPeriod"]);row["completeRead"]=bool(row["completeRead"]);row["selectedIsLatest"]=bool(row["selectedIsLatest"])
     return {**meta,"rows":rows[:size],"hasNext":len(rows)>size}
 
 
@@ -355,18 +418,20 @@ def freeze_export(c):
     # main-database read transaction. No long snapshot lock during browser XLSX work.
     c.execute("""CREATE TEMP TABLE pv_export_rows AS SELECT p.position,d.*,p.snapshotId,p.at,p.timeBasis,
         p.projectVersion,p.firmwareVersion,p.readState,p.reason,p.sourcePath,p.sourceCount,
-        p.previousVersion,p.previousAt,p.previousSnapshotId,p.change,p.withinPeriod,p.newerUnusable,
+        p.previousVersion,p.previousAt,p.previousSnapshotId,p.change,p.withinPeriod,p.newerUnusable,p.completeRead,p.latestAt,p.latestSnapshotId,p.latestStatus,p.latestProjectVersion,p.latestReason,p.selectedIsLatest,
         substr(coalesce(json_extract(r.payload,'$.sourceRelativePath'),json_extract(r.payload,'$.filename'),''),1,512) filename,
-        substr(coalesce(json_extract(pr.payload,'$.sourceRelativePath'),json_extract(pr.payload,'$.filename'),''),1,512) previousFilename
+        substr(coalesce(json_extract(pr.payload,'$.sourceRelativePath'),json_extract(pr.payload,'$.filename'),''),1,512) previousFilename,
+        substr(coalesce(json_extract(lr.payload,'$.sourceRelativePath'),json_extract(lr.payload,'$.filename'),''),1,512) latestFilename
         FROM pv_selected p JOIN pv_devices d ON d.id=p.device
         LEFT JOIN rm_records r ON r.label='pollingResults' AND r.key=p.snapshotId AND r.device=p.device
-        LEFT JOIN rm_records pr ON pr.label='pollingResults' AND pr.key=p.previousSnapshotId AND pr.device=p.device""")
+        LEFT JOIN rm_records pr ON pr.label='pollingResults' AND pr.key=p.previousSnapshotId AND pr.device=p.device
+        LEFT JOIN rm_records lr ON lr.label='pollingResults' AND lr.key=p.latestSnapshotId AND lr.device=p.device""")
     c.execute("CREATE UNIQUE INDEX pv_export_row_position ON pv_export_rows(position)")
 
 
 def export_page(c,meta,page,size):
     rows=[dict(row) for row in c.execute("SELECT * FROM pv_export_rows WHERE position>? AND position<=? ORDER BY position",(page*size,page*size+size+1))]
-    for row in rows:row.pop("position",None);row["vip"]=bool(row["vip"]);row["withinPeriod"]=bool(row["withinPeriod"])
+    for row in rows:row.pop("position",None);row["vip"]=bool(row["vip"]);row["withinPeriod"]=bool(row["withinPeriod"]);row["completeRead"]=bool(row["completeRead"]);row["selectedIsLatest"]=bool(row["selectedIsLatest"])
     return {**meta,"rows":rows[:size],"hasNext":len(rows)>size}
 
 

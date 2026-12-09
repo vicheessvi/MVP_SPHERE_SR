@@ -7,6 +7,28 @@ from mvp_runtime.adapters.extron import build_web_blocks, extract_resource_uris,
 
 
 class ExtronTests(unittest.TestCase):
+    def test_collector_restores_version_from_existing_tlp_config_read(self):
+        resources={key:"/syntheticResource"+str(index)+"00000000" for index,key in enumerate(("serialNumber","fwVersion","controllerConfig","controllerType","tlpProject"))}
+        calls=[]
+        def request(options):
+            path=options["path"];calls.append(path)
+            if path=="/www/index.html":return {"status_code":401,"headers":[],"body":""}
+            if path.startswith("/api/login"):return {"status_code":200,"headers":[("Set-Cookie","NortxeSession=synthetic-cookie")],"body":""}
+            if path=="/www/main.js":return {"status_code":200,"headers":[],"body":"; ".join(key+": "+repr(uri) for key,uri in resources.items())+"; this.unitInfo"}
+            key=next(key for key,uri in resources.items() if path=="/api/swis/resource"+uri)
+            value={"serialNumber":"SYNTHETIC","fwVersion":"4.0","controllerType":"Primary Controller","controllerConfig":{},"tlpProject":{"controllerConfig":{"meta":{"uri":resources["controllerConfig"]},"result":{"projfilevers":"0.0.304.0","filename":"Synthetic Project"}}}}[key]
+            return {"status_code":200,"headers":[],"body":json.dumps({"meta":{"uri":resources[key]},"result":value})}
+        result=poll_extron_device({"ip":"192.0.2.10","category":"child_controller"},[{"username":"synthetic-user","password":"synthetic-only"}],{"request":request})
+        self.assertTrue(result["ok"]);self.assertEqual(result["webBlocks"]["Project Info"]["Version"],"0.0.304");self.assertEqual(len(calls),8)
+
+    def test_wrapped_nested_controller_config_preserves_project_version(self):
+        nested={"meta":{"uri":"/synthetic-controller-config"},"result":{"projfilevers":"0.0.304.0","filename":"Synthetic Project"}}
+        blocks=build_web_blocks({"controllerConfig":{},"tlpProject":{"controllerConfig":nested}},"192.0.2.10",{"controllerConfig":"/synthetic-controller-config"})
+        self.assertEqual(blocks["Project Info"].get("Version"),"0.0.304")
+        self.assertEqual(blocks["Project Info"]["controllerConfig"]["projfilevers"],"0.0.304")
+        wrong=build_web_blocks({"tlpProject":{"controllerConfig":nested}},"192.0.2.10",{"controllerConfig":"/different-selected-resource"})
+        self.assertNotIn("Version",wrong["Project Info"])
+
     def test_meta_result_resources_generate_scalar_hostname_and_model(self) -> None:
         serial_uri="/QUJDREVGR0hJSktMTU5PUA==";host_uri="/aG9zdG5hbWUtc3ludGhldGlj";model_uri="/bW9kZWxuYW1lLXN5bnRoZXRpYw=="
         for name in ("VAC-SYNTHETIC","SYNTHETIC",""):
